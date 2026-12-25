@@ -46,6 +46,7 @@ fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: 
             v.text_box("name", e.name, .Fill, .Hug, txt)
         }
     }
+    v.on_input(|move e| context(i, move e))
 }
 
 fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
@@ -86,9 +87,10 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
         }
         v.col("main", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
             v.row("actions", ui.Box { gap: 5.0, align: .Center }) { mut v =>
-                if s.back.len() > 0 { v.button_styled("prev", "Atrás", btn, .Back) }
-                if s.forward.len() > 0 { v.button_styled("next", "Adelante", btn, .Forward) }
-                v.button_styled("up", "Subir", btn, .Up)
+                arrow(mut v, "prev", 11, "Atrás", s.back.len() > 0, .Back, p)
+                arrow(mut v, "next", 12, "Adelante", s.forward.len() > 0, .Forward, p)
+                arrow(mut v, "up", 13, "Carpeta superior", s.path != "/", .Up, p)
+                arrow(mut v, "down", 14, "Entrar o volver a la subcarpeta", s.child != "" || (s.menu && s.directory), .Down, p)
                 if !wide { v.button_styled("home", "Inicio", btn, .Place(0)) }
                 v.space()
                 v.button_styled("reload", "Recargar", btn, .Refresh)
@@ -97,6 +99,20 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
             }
             v.text_box("path", s.path, .Fill, .Hug, muted)
             ui.kit.divider_h(mut v, "line", .Dark)
+            if s.notice != "" { v.text("note", s.notice, muted) }
+            if s.menu {
+                v.col("context", ui.Box { gap: 7.0, pad: ui.Insets.all(9.0), style: v.style(ui.Style { bg: .Some(ink(p.panel)), radius: 9.0 }) }) { mut v =>
+                    v.text_box("file", s.selected, .Fill, .Fixed(22.0), muted)
+                    v.row("options", ui.Box { gap: 5.0 }) { mut v =>
+                        v.button_styled("open", "Abrir", btn, .Action(0))
+                        v.button_styled("choose", "Abrir con…", btn, .Action(1))
+                        if !s.directory { v.button_styled("edit", "Editar", btn, .Action(2)) }
+                        v.button_styled("rename", "Renombrar", btn, .Action(3))
+                        v.button_styled("trash", "Papelera", btn, .Action(4))
+                        v.button_styled("dismiss", "×", btn, .Action(5))
+                    }
+                }
+            }
             if s.error { v.text("error", "Ubicación no disponible. Revisa el montaje o los permisos.", muted) }
             if n == 0 && !s.error { v.text("empty", "Sin elementos visibles", muted) }
             v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
@@ -151,7 +167,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             if first + capacity < n { v.button_styled("right", "›", action, .Switch(first + capacity)) }
             v.button_box("add", "+", .Fixed(33.0), .Fixed(32.0), action, .NewTab)
             v.space()
-            v.text("version", "Vein Files  0.3.0", title)
+            v.text("version", "Vein Files  0.4.0", title)
         }
         browser(app.tabs[ix], ix, mut v, p)
     }

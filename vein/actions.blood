@@ -1,0 +1,43 @@
+namespace vein
+
+fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Right, .. } { return .Send(.Menu(i)) }
+    .Pass
+}
+
+fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
+    if !s.menu || s.selected == "" { return }
+    let name = s.selected.clone()
+    let here = s.path.clone()
+    let h = s.hidden
+    let path = std.path.join(here, name)
+    s.menu = false
+    if code == 0 && s.directory { visit(mut s, path); return }
+    if code >= 5 { return }
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let base = std.path.parent(exe) ?? ""
+    if base == "" { s.notice = "No se encontró el asistente"; return }
+    let ops = ["open", "choose", "edit", "rename", "trash"]
+    let cmd = std.sys.command("/usr/bin/python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
+    std.sys.arg(mut cmd, ops[code])
+    std.sys.arg(mut cmd, path)
+    let output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => { s.notice = "No se pudo iniciar Python"; return }
+    }
+    if output.status is std.sys.Exit.Code { code: 0 } {
+        if code >= 3 { load(mut s, here, h) }
+    } else if !(output.status is std.sys.Exit.Code { code: 2 }) {
+        s.notice = "Acción fallida. Comprueba permisos, PyGObject y GTK 3."
+    }
+}
+
+fn arrow(mut v: ui.View<Msg>, k: str, id: u64, label: str, enabled: bool, msg: Msg, p: Palette) {
+    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), radius: 8.0 })
+    v.col(k, ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: st, align: .Center, justify: .Center }) { mut v =>
+        if enabled { v.on_click(msg) }
+        v.describe(0u8, label)
+        symbol(mut v, id, ink(if enabled { p.fg } else { p.edge }))
+    }
+}

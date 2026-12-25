@@ -121,5 +121,25 @@ fn symbol(mut v: ui.View<Msg>, id: u64, color: ui.Color) {
             c.line(ui.canvas.Pt.new(10.0, 16.0), ui.canvas.Pt.new(10.0, 9.0), pen)
             c.line(ui.canvas.Pt.new(10.0, 9.0), ui.canvas.Pt.new(14.0, 5.0), pen)
         }
+        if id == 11 {
+            c.line(ui.canvas.Pt.new(17.0, 10.0), ui.canvas.Pt.new(3.0, 10.0), pen)
+            c.line(ui.canvas.Pt.new(3.0, 10.0), ui.canvas.Pt.new(9.0, 4.0), pen)
+            c.line(ui.canvas.Pt.new(3.0, 10.0), ui.canvas.Pt.new(9.0, 16.0), pen)
+        }
+        if id == 12 {
+            c.line(ui.canvas.Pt.new(3.0, 10.0), ui.canvas.Pt.new(17.0, 10.0), pen)
+            c.line(ui.canvas.Pt.new(17.0, 10.0), ui.canvas.Pt.new(11.0, 4.0), pen)
+            c.line(ui.canvas.Pt.new(17.0, 10.0), ui.canvas.Pt.new(11.0, 16.0), pen)
+        }
+        if id == 13 {
+            c.line(ui.canvas.Pt.new(10.0, 17.0), ui.canvas.Pt.new(10.0, 3.0), pen)
+            c.line(ui.canvas.Pt.new(10.0, 3.0), ui.canvas.Pt.new(4.0, 9.0), pen)
+            c.line(ui.canvas.Pt.new(10.0, 3.0), ui.canvas.Pt.new(16.0, 9.0), pen)
+        }
+        if id == 14 {
+            c.line(ui.canvas.Pt.new(10.0, 3.0), ui.canvas.Pt.new(10.0, 17.0), pen)
+            c.line(ui.canvas.Pt.new(10.0, 17.0), ui.canvas.Pt.new(4.0, 11.0), pen)
+            c.line(ui.canvas.Pt.new(10.0, 17.0), ui.canvas.Pt.new(16.0, 11.0), pen)
+        }
     })
 }

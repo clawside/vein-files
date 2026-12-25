@@ -4,7 +4,7 @@
 
 **Explorador de archivos para Linux escrito en [Blood](https://github.com/anomalyco/blood)**
 
-![Versión 0.3.0](https://img.shields.io/badge/versión-0.3.0-91C2FF)
+![Versión 0.4.0](https://img.shields.io/badge/versión-0.4.0-91C2FF)
 ![Fedora con Wayland](https://img.shields.io/badge/Fedora-Wayland-294172)
 ![Vista previa](https://img.shields.io/badge/estado-vista_previa-65558F)
 
@@ -15,24 +15,36 @@
 Abre **Descargas** en una pestaña y **Documentos** en otra. Puedes recorrer la primera en cuadrícula y consultar la segunda como lista. Al volver, cada pestaña conserva su carpeta, su vista y su historial.
 
 > [!NOTE]
-> La versión 0.3.0 es una **vista previa de solo lectura**. Puedes explorar carpetas y seleccionar archivos. Aún no puedes abrirlos en otras aplicaciones, copiarlos, moverlos ni borrarlos.
+> La versión 0.4.0 permite modificar archivos. **Renombrar** protege los destinos existentes y **Papelera** pide confirmación. Los cambios que guardes en un editor externo afectan al archivo original.
 
-## Novedades de la versión 0.3.0
+## Novedades de la versión 0.4.0
 
-- **Cierre por pestaña.** Pulsa la × de cualquier pestaña para cerrarla sin tener que activarla. Con una sola pestaña, la × se oculta.
-- **Lugares con iconos.** La barra lateral agrupa las carpetas personales y da acceso a dispositivos externos, recursos de red montados y la Papelera local.
-- **Colores del escritorio.** La integración opcional con Matugen aplica tu paleta a las carpetas, los controles y el nuevo logo de Vein Files.
-- **Navegación con etiquetas.** Atrás y Adelante recorren el historial. Subir abre la carpeta superior.
+| Control | Acción |
+| --- | --- |
+| ← y → | Atrás y adelante en el historial de la pestaña |
+| ↑ | Subir a la carpeta superior |
+| ↓ | Volver a la subcarpeta de la que acabas de subir o entrar en la carpeta marcada con clic derecho |
+| Clic derecho | Mostrar el panel de acciones para ese elemento, tanto en lista como en cuadrícula |
+
+**Abrir** entra en una carpeta o usa la aplicación predeterminada. **Abrir con…** muestra el selector del escritorio. **Editar** usa el editor predeterminado para texto. Para imágenes y otros formatos, usa **Abrir con…**.
+
+**Renombrar** cambia el nombre dentro de la misma carpeta. **Papelera** usa GIO y nunca recurre al borrado permanente. Pulsa **×** para cerrar el panel. Mientras un diálogo externo está abierto, la ventana principal espera tu respuesta. Si tienes otra pestaña en la misma carpeta, pulsa **Recargar** allí para ver los cambios.
 
 ## Inicio rápido
 
-La versión 0.3.0 se compila desde el código fuente. Para probarla en Fedora con Wayland, prepara primero las dependencias.
+La versión 0.4.0 se compila desde el código fuente. Para probarla en Fedora con Wayland, prepara primero las dependencias.
 
 | Componente | Requisitos |
 | --- | --- |
 | Compilación | Git, [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) y Clang 19 o posterior |
 | Gráficos | Controlador Vulkan y `wgpu-native` v29 en `/usr/local` |
 | Bibliotecas de desarrollo | Wayland, XCB, xkbcommon, FreeType, HarfBuzz y Fontconfig |
+
+Para las acciones de escritorio, instala PyGObject y GTK 3 en Fedora si todavía no los tienes. La interfaz principal usa Blood. Conserva `vein_actions.py` junto al ejecutable.
+
+```bash
+sudo dnf install python3-gobject gtk3
+```
 
 ```bash
 git clone https://github.com/clawside/vein-files.git
@@ -43,6 +55,8 @@ bash probar.sh
 El [script de compilación](probar.sh) descarga una revisión fija de Blood en la caché del usuario, comprueba el código, ejecuta las [pruebas](vein/vein_tests.blood) y abre la aplicación si detecta una sesión gráfica. Si compilas por SSH sin pantalla, ejecuta el comando que imprime al final en una terminal de tu escritorio.
 
 Para volver a abrir la aplicación desde la carpeta del proyecto, ejecuta `./vein-files`.
+
+Para probar el cambio de nombre y la Papelera en un directorio temporal, ejecuta `/usr/bin/python3 test_actions.py`. Las respuestas de los diálogos se simulan.
 
 ## Primer recorrido
 

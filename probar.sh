@@ -5,7 +5,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 rev=f22c305f52ddb871f7e63158f7302ff6ffe356e5
 command -v blood >/dev/null || { echo "Instala Blood 0.0.23 primero."; exit 1; }
 blood --version
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/vein-files-03"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/vein-files-04"
 mkdir -p "$cache"
 if [[ ! -d "$cache/$rev" ]]; then
     tmp=$(mktemp -d "$cache/source.XXXXXX")
@@ -16,6 +16,8 @@ if [[ ! -d "$cache/$rev" ]]; then
     mv -T "$tmp" "$cache/$rev"
 fi
 cd "$cache/$rev"
+export BLOOD_JOBS="${BLOOD_JOBS:-2}"
+echo 'Workspace { members: ["std", "pkg/**", "apps/vein"] }' > workspace.blood
 mkdir -p apps/vein
 cp "$base"/vein/*.blood apps/vein/
 blood check vein.main

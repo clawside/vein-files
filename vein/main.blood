@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -9,6 +9,10 @@ struct State {
     back: Vec<str> = []
     forward: Vec<str> = []
     list: bool = false
+    notice: str = ""
+    child: str = ""
+    menu: bool = false
+    directory: bool = false
     selected: str = ""
     total: u64 = 0
     hidden: bool = false
@@ -29,6 +33,10 @@ fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
             if visible(e, hidden) && (e.kind == .Dir) == dirs { rows.push(e.clone()) }
         }
     }
+    if s.path != path {
+        s.child = if (std.path.parent(s.path) ?? "/") == path { s.path.clone() } else { "" }
+    }
+    s.menu = false
     s.path = path.clone()
     s.rows = move rows
     s.selected = ""
@@ -54,6 +62,18 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .NewTab => ()
         .CloseTab(_) => ()
         .Switch(_) => ()
+        .Action(_) => ()
+        .Menu(i) => {
+            if i < s.rows.len() {
+                s.selected = s.rows[i].name.clone()
+                s.directory = s.rows[i].kind == .Dir
+                s.menu = true
+            }
+        }
+        .Down => {
+            let dest = if s.menu && s.directory { std.path.join(here, s.selected) } else { s.child.clone() }
+            if dest != "" { visit(mut s, dest) }
+        }
         .Up => visit(mut s, std.path.parent(here) ?? "/")
         .Refresh => load(mut s, here, h)
         .Hidden => load(mut s, here, !h)
@@ -97,7 +117,7 @@ pub fn main() -> u8 {
     let data = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share") }
     let user = provide { std.sys.SystemEnv } { std.sys.Env.var("USER") ?? (std.path.file_name(home) ?? "") }
     let runtime = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/user/unknown" }
-    provide { std.sys.SystemFs } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
         desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
         let app = App { theme: std.path.join(config, "vein-files/colors") }
         reload_theme(mut app)
@@ -119,6 +139,8 @@ struct App {
 
 fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
     let ix = app.active
+    app.tabs[ix].notice = ""
+    if !(msg is .Down) { app.tabs[ix].menu = false }
     match msg {
         .NewTab => {
             let tab = State {}
@@ -141,7 +163,10 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
     }
 }
 
-fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
-    update(mut app, msg)
+fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Process } {
+    if msg is .Action(code) {
+        let i = app.active
+        action(mut app.tabs[i], code)
+    } else { update(mut app, msg) }
     move cmds
 }

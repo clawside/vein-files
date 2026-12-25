@@ -119,3 +119,34 @@ test "vein XDG shortcuts and rail" {
         assert !(kind is ui.engine.FrameKind.Idle)
     }
 }
+
+test "vein right click targets folder without opening and down returns" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/Fotos")?
+        let s = State {}
+        load(mut s, "/", false)
+        let event = ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: 2.0, y: 2.0, rect: ui.Rect.new(0.0,0.0,90.0,90.0), mods: ui.Mods {}, time_ns: 0 }
+        let reply = context(0, move event)
+        assert reply is .Send(.Menu(0))
+        apply(mut s, .Menu(0))
+        assert s.menu && s.selected == "Fotos" && s.path == "/"
+        apply(mut s, .Down)
+        assert s.path == "/Fotos" && !s.menu
+        apply(mut s, .Up)
+        assert s.path == "/" && s.child == "/Fotos"
+        apply(mut s, .Down)
+        assert s.path == "/Fotos"
+    }
+}
+test "vein file actions panel in list view" {
+    let app = App {}
+    let s = State { list: true }
+    s.rows.push(std.sys.DirEntry { name: "prueba.txt", kind: .File })
+    app.tabs.push(move s)
+    provide { std.sys.MemFs } { update(mut app, .Menu(0)) }
+    assert app.tabs[0].menu && !app.tabs[0].directory
+    let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+    let w = ui.Scene.open<Msg>(512u64, 990.0, 720.0)
+    let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+}
