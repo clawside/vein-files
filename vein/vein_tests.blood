@@ -150,3 +150,25 @@ test "vein file actions panel in list view" {
     let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
     assert !(kind is ui.engine.FrameKind.Idle)
 }
+
+test "vein mouse multi selection with ctrl shift and select all" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/A")?
+        std.sys.Fs.create_dir("/B")?
+        std.sys.Fs.create_dir("/C")?
+        let s = State {}
+        load(mut s, "/", false)
+        assert s.rows.len() == 3u64
+        apply(mut s, .Pick(0, false, false))
+        assert s.picked.len() == 1u64 && s.selected == s.rows[0].name
+        apply(mut s, .Pick(2, true, false))
+        assert s.picked.len() == 2u64 && picked_has(s, s.rows[2].name)
+        apply(mut s, .Pick(2, true, false))
+        assert s.picked.len() == 1u64
+        apply(mut s, .Pick(0, false, false))
+        apply(mut s, .Pick(2, false, true))
+        assert s.picked.len() == 3u64 && s.selected == s.rows[2].name
+        apply(mut s, .SelectAll)
+        assert s.picked.len() == 3u64
+    }
+}

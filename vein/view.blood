@@ -51,7 +51,6 @@ fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: 
     let shown = fit_name(e.name, budget)
     if list {
         v.row("entry${i}", ui.Box { style: st, h: .Fixed(38.0), gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
-            v.on_click(.Open(i))
             v.describe(0u8, e.name)
             let kind = if e.kind == .Dir { "Carpeta" } else if e.kind == .Symlink { "Enlace" } else { "Archivo" }
             v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.accent)) }))
@@ -59,7 +58,6 @@ fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: 
         }
     } else {
         v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Fixed(105.0), style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            v.on_click(.Open(i))
             v.describe(0u8, e.name)
             glyph(mut v, e, p)
             v.text_box("name", shown, .Fill, .Hug, txt)
@@ -126,13 +124,13 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                         v.row("line${r}", ui.Box {}) { mut v =>
                             for c in 0..cols {
                                 let i = r * cols + c
-                                if i < n { tile(mut v, s.rows[i], i, s.selected == s.rows[i].name, s.list, cell, p) }
+                                if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p) }
                             }
                         }
                     }
                 }
             }
-            let detail = if s.selected == "" { "Solo lectura" } else { s.selected.clone() }
+            let detail = if s.picked.len() > 1u64 { "${s.picked.len()} seleccionados" } else if s.selected == "" { "Solo lectura" } else { s.selected.clone() }
             v.text("status", "${n} de ${total} elementos   ·   ${detail}", muted)
         }
     }
@@ -217,6 +215,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
     let first = if ix >= capacity { ix - capacity + 1 } else { 0u64 }
     let action = v.style(ui.Style { radius: 8.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     v.stack("root_stack", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+    v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { cmd: true }, .SelectAll)
     v.col("app", ui.Box { h: .Fill }) { mut v =>
         v.row("tabs", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), align: .Center }) { mut v =>
             v.col("logo", ui.Box { w: .Fixed(34.0), h: .Fixed(32.0), align: .Center, justify: .Center,

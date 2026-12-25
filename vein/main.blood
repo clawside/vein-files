@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -16,9 +16,35 @@ struct State {
     menu: bool = false
     directory: bool = false
     selected: str = ""
+    picked: Vec<str> = []
+    anchor: str = ""
     total: u64 = 0
     hidden: bool = false
     error: bool = false
+}
+
+fn picked_has(s: State, name: str) -> bool {
+    for i in 0..s.picked.len() {
+        if s.picked[i] == name { return true }
+    }
+    false
+}
+
+fn index_of(s: State, name: str) -> Option<u64> {
+    for i in 0..s.rows.len() {
+        if s.rows[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+fn pick_range(s: State, a: u64, b: u64) -> Vec<str> {
+    let lo = if a < b { a } else { b }
+    let hi = if a > b { a } else { b }
+    let out: Vec<str> = []
+    for j in lo..=hi {
+        if j < s.rows.len() { out.push(s.rows[j].name.clone()) }
+    }
+    out
 }
 
 fn visible(e: std.sys.DirEntry, hidden: bool) -> bool {
@@ -42,6 +68,8 @@ fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
     s.path = path.clone()
     s.rows = move rows
     s.selected = ""
+    s.picked = []
+    s.anchor = ""
     s.total = entries.len()
     s.error = false
     s.hidden = hidden
@@ -67,12 +95,62 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .Action(_) => ()
         .Menu(i, x, y) => {
             if i < s.rows.len() {
-                s.selected = s.rows[i].name.clone()
+                let name = s.rows[i].name.clone()
+                if !picked_has(s, name) {
+                    s.picked = [name.clone()]
+                    s.anchor = name.clone()
+                }
+                s.selected = name
                 s.directory = s.rows[i].kind == .Dir
                 s.menu = true
                 s.mx = x.to_f32()
                 s.my = y.to_f32()
             }
+        }
+        .Pick(i, ctrl, shift) => {
+            if i < s.rows.len() {
+                let name = s.rows[i].name.clone()
+                s.menu = false
+                if shift && s.anchor != "" {
+                    if index_of(s, s.anchor) is .Some(a) {
+                        s.picked = pick_range(s, a, i)
+                    } else {
+                        s.picked = [name.clone()]
+                    }
+                    s.selected = name.clone()
+                } else if ctrl {
+                    if picked_has(s, name) {
+                        let next: Vec<str> = []
+                        for j in 0..s.picked.len() {
+                            if s.picked[j] != name { next.push(s.picked[j].clone()) }
+                        }
+                        s.picked = move next
+                        if s.selected == name {
+                            s.selected = if s.picked.len() > 0u64 { s.picked[s.picked.len() - 1u64].clone() } else { "" }
+                        }
+                    } else {
+                        s.picked.push(name.clone())
+                        s.selected = name.clone()
+                    }
+                    s.anchor = name.clone()
+                } else {
+                    s.picked = [name.clone()]
+                    s.selected = name.clone()
+                    s.anchor = name.clone()
+                }
+                s.directory = s.rows[i].kind == .Dir
+            }
+        }
+        .SelectAll => {
+            let all: Vec<str> = []
+            for j in 0..s.rows.len() { all.push(s.rows[j].name.clone()) }
+            s.picked = move all
+            if s.rows.len() > 0u64 {
+                s.selected = s.rows[0].name.clone()
+                s.anchor = s.selected.clone()
+                s.directory = s.rows[0].kind == .Dir
+            }
+            s.menu = false
         }
         .Down => {
             let dest = if s.menu && s.directory { std.path.join(here, s.selected) } else { s.child.clone() }

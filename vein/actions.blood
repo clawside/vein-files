@@ -6,6 +6,11 @@ fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
         let y = (e.rect.y + e.y).to_u32()
         return .Send(.Menu(i, x, y))
     }
+    if e.kind is .Down { button: .Left, clicks } {
+        if clicks >= 2u32 { return .Send(.Open(i)) }
+        let ctrl = e.mods.cmd || e.mods.ctrl
+        return .Send(.Pick(i, ctrl, e.mods.shift))
+    }
     .Pass
 }
 
