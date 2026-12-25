@@ -38,6 +38,7 @@ install -d %{buildroot}%{_bindir}
 install -d %{buildroot}%{_datadir}/applications
 install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -d %{buildroot}%{_datadir}/doc/vein-files
+install -d %{buildroot}%{_datadir}/licenses/vein-files
 install -m755 vein-files %{buildroot}%{_libdir}/vein-files/vein-files
 install -m644 vein_actions.py %{buildroot}%{_libdir}/vein-files/vein_actions.py
 install -m755 libwgpu_native.so %{buildroot}%{_libdir}/vein-files/libwgpu_native.so
@@ -45,6 +46,8 @@ ln -s %{_libdir}/vein-files/vein-files %{buildroot}%{_bindir}/vein-files
 install -m644 packaging/vein-files.desktop %{buildroot}%{_datadir}/applications/vein-files.desktop
 install -m644 packaging/vein-files.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/vein-files.svg
 install -m644 README.md %{buildroot}%{_datadir}/doc/vein-files/README.md
+%{_datadir}/licenses/vein-files/LICENSE
+install -m644 LICENSE %{buildroot}%{_datadir}/licenses/vein-files/LICENSE
 
 %files
 %{_bindir}/vein-files
@@ -52,3 +55,4 @@ install -m644 README.md %{buildroot}%{_datadir}/doc/vein-files/README.md
 %{_datadir}/applications/vein-files.desktop
 %{_datadir}/icons/hicolor/scalable/apps/vein-files.svg
 %{_datadir}/doc/vein-files/README.md
+%{_datadir}/licenses/vein-files/LICENSE
