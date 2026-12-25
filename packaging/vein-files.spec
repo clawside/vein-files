@@ -46,7 +46,6 @@ ln -s %{_libdir}/vein-files/vein-files %{buildroot}%{_bindir}/vein-files
 install -m644 packaging/vein-files.desktop %{buildroot}%{_datadir}/applications/vein-files.desktop
 install -m644 packaging/vein-files.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/vein-files.svg
 install -m644 README.md %{buildroot}%{_datadir}/doc/vein-files/README.md
-%{_datadir}/licenses/vein-files/LICENSE
 install -m644 LICENSE %{buildroot}%{_datadir}/licenses/vein-files/LICENSE
 
 %files
