@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vein Files
+Comment=Explorador de archivos y lanzador para Linux
+Exec=/usr/bin/vein-files %f
+Icon=vein-files
+Terminal=false
+Categories=Utility;
+MimeType=inode/directory;application/vnd.appimage;
+StartupNotify=true
