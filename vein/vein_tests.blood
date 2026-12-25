@@ -1,0 +1,121 @@
+namespace vein
+
+test "vein hides dotfiles by default" {
+    let dot = std.sys.DirEntry { name: ".config", kind: .Dir }
+    assert !visible(dot, false)
+    assert visible(dot, true)
+}
+test "vein keeps regular names with dots" {
+    assert visible(std.sys.DirEntry { name: "Foto 01.png", kind: .File }, false)
+}
+test "vein path round trip" {
+    let path = std.path.join("/home", "Mis fotos")
+    assert path == "/home/Mis fotos"
+    assert (std.path.parent(path) ?? "/") == "/home"
+    assert (std.path.parent("/") ?? "/") == "/"
+}
+test "vein refresh and hidden files" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/visible", "a")?
+        std.sys.write_text("/.secret", "b")?
+        let s = State {}
+        load(mut s, "/", false)
+        assert !s.error
+        assert s.rows.len() == 1
+        assert s.rows[0].name == "visible"
+        load(mut s, "/", true)
+        assert s.rows.len() == 2
+        load(mut s, "/missing", false)
+        assert s.error
+        assert s.path == "/"
+        assert s.rows.len() == 2
+    }
+}
+test "vein creates a frame without a desktop" {
+    let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+    let app = State {}
+    app.rows.push(std.sys.DirEntry { name: "Fotos", kind: .Dir })
+    app.rows.push(std.sys.DirEntry { name: "Resumen.pdf", kind: .File })
+    let w = ui.Scene.open<Msg>(64u64, 760.0, 620.0)
+    let window = App {}
+    window.tabs.push(move app)
+    let kind = w.step_with(window, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+}
+
+test "vein tabs preserve navigation and view" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/Descargas")?
+        let s = State {}
+        init(mut s, "/")
+        let app = App {}
+        app.tabs.push(move s)
+        update(mut app, .NewTab)
+        update(mut app, .Place(6))
+        update(mut app, .Layout)
+        assert app.tabs[1].path == "/Descargas"
+        update(mut app, .Switch(0))
+        assert app.tabs[0].path == "/"
+        assert !app.tabs[0].list
+        update(mut app, .Switch(1))
+        assert app.tabs[1].list
+        update(mut app, .Back)
+        assert app.tabs[1].path == "/"
+        update(mut app, .Forward)
+        assert app.tabs[1].path == "/Descargas"
+        update(mut app, .CloseTab(1))
+        update(mut app, .CloseTab(1))
+        assert app.active == 0 && app.tabs.len() == 1
+    }
+}
+test "vein responsive grid" {
+    assert columns(600.0, false) == 5
+    assert columns(960.0, true) == 1
+    assert columns(80.0, false) == 1
+}
+
+test "vein closing background tabs preserves active folder" {
+    provide { std.sys.MemFs } {
+        let app = App {}
+        app.tabs.push(State { path: "/a" })
+        app.tabs.push(State { path: "/b" })
+        app.tabs.push(State { path: "/c" })
+        app.active = 1
+        update(mut app, .CloseTab(0))
+        assert app.active == 0 && app.tabs[0].path == "/b"
+        update(mut app, .CloseTab(1))
+        assert app.tabs[0].path == "/b"
+        update(mut app, .CloseTab(0))
+        assert app.tabs.len() == 1
+    }
+}
+test "vein matugen refresh and fallback" {
+    provide { std.sys.MemFs } {
+        let app = App { theme: "/theme" }
+        app.tabs.push(State {})
+        std.sys.write_text("/theme", "#112233\n#998877\n#ffffff\n#ffffff\n#aabbcc\n#113355\n#ffffff\n#334455\n#334466\n#000000\n")?
+        update(mut app, .Refresh)
+        assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
+        std.sys.write_text("/theme", "#zzz")?
+        update(mut app, .Refresh)
+        assert app.pal.bg == 0x14171D
+    }
+}
+test "vein XDG shortcuts and rail" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/user-dirs.dirs", "XDG_DOCUMENTS_DIR=\"$$HOME/Informes\"\n")?
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        assert s.places.len() == 10
+        assert s.places[2] == "/home/test/Informes"
+        assert s.places[7] == "/media" && s.places[8] == "/gvfs"
+        assert s.places[9] == "/data/Trash/files"
+        let app = App {}
+        app.tabs.push(move s)
+        app.tabs.push(State {})
+        let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+        let w = ui.Scene.open<Msg>(512u64, 990.0, 720.0)
+        let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        assert !(kind is ui.engine.FrameKind.Idle)
+    }
+}

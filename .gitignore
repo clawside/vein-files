@@ -1,0 +1,7 @@
+/vein-files
+/.blood/
+__pycache__/
+*.pyc
+*.zip
+*.bak
+.env*

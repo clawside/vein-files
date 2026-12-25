@@ -1,0 +1,147 @@
+namespace vein
+
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
+struct State {
+    path: str = "/"
+    rows: Vec<std.sys.DirEntry> = []
+    home: str = "/"
+    places: Vec<str> = []
+    back: Vec<str> = []
+    forward: Vec<str> = []
+    list: bool = false
+    selected: str = ""
+    total: u64 = 0
+    hidden: bool = false
+    error: bool = false
+}
+
+fn visible(e: std.sys.DirEntry, hidden: bool) -> bool {
+    hidden || !e.name.starts_with(".")
+}
+
+fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { .. } => { s.error = true; return }
+    }
+    let rows: Vec<std.sys.DirEntry> = []
+    for dirs in [true, false] {
+        for e in entries {
+            if visible(e, hidden) && (e.kind == .Dir) == dirs { rows.push(e.clone()) }
+        }
+    }
+    s.path = path.clone()
+    s.rows = move rows
+    s.selected = ""
+    s.total = entries.len()
+    s.error = false
+    s.hidden = hidden
+}
+
+fn visit(mut s: State, dest: str) needs { std.sys.Fs } {
+    let old = s.path.clone()
+    let h = s.hidden
+    load(mut s, dest, h)
+    if !s.error && old != s.path {
+        s.back.push(move old)
+        s.forward = []
+    }
+}
+
+fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
+    let here = s.path.clone()
+    let h = s.hidden
+    match msg {
+        .NewTab => ()
+        .CloseTab(_) => ()
+        .Switch(_) => ()
+        .Up => visit(mut s, std.path.parent(here) ?? "/")
+        .Refresh => load(mut s, here, h)
+        .Hidden => load(mut s, here, !h)
+        .Layout => s.list = !s.list
+        .Place(i) => {
+            if i < s.places.len() {
+                let path = s.places[i].clone()
+                visit(mut s, path)
+            }
+        }
+        .Back => {
+            if s.back.len() > 0 {
+                let path = s.back.pop() ?? "/"
+                load(mut s, path, h)
+                if s.error { s.back.push(move path) } else { s.forward.push(move here) }
+            }
+        }
+        .Forward => {
+            if s.forward.len() > 0 {
+                let path = s.forward.pop() ?? "/"
+                load(mut s, path, h)
+                if s.error { s.forward.push(move path) } else { s.back.push(move here) }
+            }
+        }
+        .Open(i) => {
+            if i < s.rows.len() {
+                if s.rows[i].kind == .Dir {
+                    let path = std.path.join(here, s.rows[i].name)
+                    visit(mut s, path)
+                } else { s.selected = s.rows[i].name.clone() }
+            }
+        }
+    }
+}
+
+
+pub fn main() -> u8 {
+    let s = State {}
+    let home = provide { std.sys.SystemEnv } { std.sys.Env.var("HOME") ?? "/" }
+    let config = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_CONFIG_HOME") ?? std.path.join(home, ".config") }
+    let data = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share") }
+    let user = provide { std.sys.SystemEnv } { std.sys.Env.var("USER") ?? (std.path.file_name(home) ?? "") }
+    let runtime = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/user/unknown" }
+    provide { std.sys.SystemFs } {
+        desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
+        let app = App { theme: std.path.join(config, "vein-files/colors") }
+        reload_theme(mut app)
+        app.tabs.push(move s)
+        provide { ui.WindowHost } { ui.run("Vein Files", 990.0, 700.0, move app, draw, on) }
+    }
+}
+
+fn reload_theme(mut app: App) needs { std.sys.Fs } {
+    if app.theme != "" { app.pal = palette(std.sys.Fs.read_text(app.theme) ?? "") }
+}
+
+struct App {
+    theme: str = ""
+    pal: Palette = Palette {}
+    tabs: Vec<State> = []
+    active: u64 = 0
+}
+
+fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
+    let ix = app.active
+    match msg {
+        .NewTab => {
+            let tab = State {}
+            tab.home = app.tabs[ix].home.clone()
+            tab.places = app.tabs[ix].places.clone()
+            tab.list = app.tabs[ix].list
+            load(mut tab, app.tabs[ix].path, app.tabs[ix].hidden)
+            app.tabs.push(move tab)
+            app.active = app.tabs.len() - 1
+        }
+        .CloseTab(i) => {
+            if app.tabs.len() > 1 && i < app.tabs.len() {
+                let _ = app.tabs.remove(i) ?? State {}
+                if i < ix || ix >= app.tabs.len() { app.active -= 1 }
+            }
+        }
+        .Switch(i) => { if i < app.tabs.len() { app.active = i } }
+        .Refresh => { reload_theme(mut app); apply(mut app.tabs[ix], msg) }
+        _ => apply(mut app.tabs[ix], msg)
+    }
+}
+
+fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    update(mut app, msg)
+    move cmds
+}

@@ -1,0 +1,63 @@
+namespace vein
+
+@derive(Copy) struct Palette {
+    bg: u32 = 0x14171D
+    panel: u32 = 0x1D222B
+    fg: u32 = 0xE7ECF4
+    muted: u32 = 0xB4BFCD
+    accent: u32 = 0x91C2FF
+    active: u32 = 0x28486C
+    selected: u32 = 0xE4F0FF
+    edge: u32 = 0x424C5B
+    hover: u32 = 0x303944
+    on_accent: u32 = 0x102D4C
+}
+
+fn palette(text: str) -> Palette {
+    let lines = std.text.split(text.trim(), "\n")
+    if lines.len() != 10 { return Palette {} }
+    let colors: Vec<u32> = []
+    for line in lines {
+        let hex = std.text.strip_prefix(line.trim(), "#") ?? ""
+        if hex.len() != 6 { return Palette {} }
+        let n = std.num.parse_u64_radix(hex, 16u8) ?? 16777216u64
+        if n > 16777215 { return Palette {} }
+        colors.push(n.to_u32())
+    }
+    Palette { bg: colors[0], panel: colors[1], fg: colors[2], muted: colors[3], accent: colors[4],
+        active: colors[5], selected: colors[6], edge: colors[7], hover: colors[8], on_accent: colors[9] }
+}
+
+const LABELS: [str; 10] = ["Inicio","Equipo","Documentos","Música","Imágenes","Videos","Descargas","Dispositivos externos","Red","Papelera"]
+
+fn folder(home: str, dirs: str, key: str, es: str, en: str) -> str needs { std.sys.Fs } {
+    for line in std.text.split(dirs, "\n") {
+        let val = std.text.strip_prefix(line, "XDG_${key}_DIR=\"") ?? ""
+        let raw = std.text.strip_suffix(val, "\"") ?? ""
+        if raw.starts_with("/") { return raw.clone() }
+        if raw.starts_with("$$HOME/") {
+            let tail = std.text.strip_prefix(raw, "$$HOME/") ?? ""
+            if tail.len() > 0 { return std.path.join(home, tail) }
+        }
+    }
+    for name in [es.clone(), en.clone()] {
+        let path = std.path.join(home, name)
+        let kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+        if kind == .Dir { return path.clone() }
+    }
+    std.path.join(home, es)
+}
+
+fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
+    s.home = home.clone()
+    let dirs = std.sys.Fs.read_text(std.path.join(config, "user-dirs.dirs")) ?? ""
+    s.places = [home.clone(), "/", folder(home, dirs, "DOCUMENTS", "Documentos", "Documents"),
+        folder(home, dirs, "MUSIC", "Música", "Music"), folder(home, dirs, "PICTURES", "Imágenes", "Pictures"),
+        folder(home, dirs, "VIDEOS", "Vídeos", "Videos"), folder(home, dirs, "DOWNLOAD", "Descargas", "Downloads"),
+        media.clone(), net.clone(), std.path.join(data, "Trash/files")]
+    load(mut s, home, false)
+}
+
+fn init(mut s: State, home: str) needs { std.sys.Fs } {
+    desktop(mut s, home, std.path.join(home, ".config"), std.path.join(home, ".local/share"), "/run/media", "/run/user")
+}

@@ -1,0 +1,158 @@
+namespace vein
+
+fn ink(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+fn columns(w: f32, list: bool) -> u64 {
+    if list || w < 224.0 { return 1 }
+    (w / 112.0).to_u64()
+}
+
+fn glyph(mut v: ui.View<Msg>, e: std.sys.DirEntry, p: Palette) {
+    if e.kind == .Dir {
+        let back = v.style(ui.Style { bg: .Some(ink(p.active)), radius: 4.0 })
+        let front = v.style(ui.Style { bg: .Some(ink(p.accent)), radius: 7.0 })
+        v.col("folder", ui.Box { w: .Fixed(58.0), h: .Fixed(45.0) }) { mut v =>
+            v.rect("tab", ui.Box { w: .Fixed(25.0), h: .Fixed(7.0), style: back })
+            v.col("base", ui.Box { h: .Fixed(38.0), style: back, justify: .End }) { mut v =>
+                v.rect("cover", ui.Box { h: .Fixed(33.0), style: front })
+            }
+        }
+    } else {
+        let paper = v.style(ui.Style { bg: .Some(ink(p.fg)), radius: 5.0 })
+        let line = v.style(ui.Style { bg: .Some(ink(p.muted)), radius: 1.0 })
+        v.col("file", ui.Box { w: .Fixed(35.0), h: .Fixed(45.0), gap: 4.0, pad: ui.Insets.all(7.0), style: paper, justify: .Center }) { mut v =>
+            for j in 0..3u64 { v.rect("bar${j}", ui.Box { h: .Fixed(3.0), style: line }) }
+        }
+    }
+}
+
+fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette) {
+    let bg = if selected { ink(p.active) } else { ui.Color.clear() }
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), clip_children: true })
+    let txt = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
+    if list {
+        v.row("entry${i}", ui.Box { style: st, h: .Fixed(38.0), gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
+            v.on_click(.Open(i))
+            v.describe(0u8, e.name)
+            let kind = if e.kind == .Dir { "Carpeta" } else if e.kind == .Symlink { "Enlace" } else { "Archivo" }
+            v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.accent)) }))
+            v.text("name", e.name, txt)
+        }
+    } else {
+        v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Fixed(105.0), style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.on_click(.Open(i))
+            v.describe(0u8, e.name)
+            glyph(mut v, e, p)
+            v.text_box("name", e.name, .Fill, .Hug, txt)
+        }
+    }
+}
+
+fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
+
+    let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
+    let btn = v.style(ui.Style { radius: 7.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), border: .Some(ink(p.edge)), border_w: 1.0, pad: ui.Insets.all(7.0) })
+    let wide = v.width() >= 730.0
+    let usable = v.width() - if wide { 268.0 } else { 48.0 }
+    let cols = columns(usable, s.list)
+    let cell = usable / cols.to_f32()
+    let n = s.rows.len()
+    let total = s.total
+    v.row("panel", ui.Box.fill()) { mut v =>
+        if wide {
+            let rail = v.style(ui.Style { bg: .Some(ink(p.panel)), border: .Some(ink(p.edge)), border_w: 1.0, pad: ui.Insets.all(12.0) })
+            v.scroll("sidebar", ui.Box { w: .Fixed(220.0), h: .Fill, style: rail }) { mut v =>
+                v.col("places", ui.Box { gap: 5.0 }) { mut v =>
+                    v.text_box("section", "LUGARES", .Fill, .Fixed(32.0), muted)
+                    for j in 0..s.places.len() {
+                        if j == 2 || j == 7 || j == 9 {
+                            v.col("gap${j}", ui.Box { h: .Fixed(19.0), justify: .Center }) { mut v =>
+                                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
+                            }
+                        }
+                        let current = s.places[j] == s.path
+                        let bg = if current { ink(p.active) } else { ui.Color.clear() }
+                        let st = v.style(ui.Style { bg: .Some(bg), radius: 8.0, hover_bg: .Some(ink(p.hover)), border_w: 1.0,
+                            border: .Some(if current { ink(p.accent) } else { ui.Color.clear() }), hover_border: .Some(ink(p.accent)) })
+                        v.row("place${j}", ui.Box { style: st, h: .Fixed(38.0), pad: ui.Insets.all(8.0), gap: 10.0, align: .Center }) { mut v =>
+                            v.on_click(.Place(j))
+                            v.describe(0u8, LABELS[j])
+                            symbol(mut v, j, ink(p.accent))
+                            v.text("label", LABELS[j], v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.fg })) }))
+                        }
+                    }
+                }
+            }
+        }
+        v.col("main", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.row("actions", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                if s.back.len() > 0 { v.button_styled("prev", "Atrás", btn, .Back) }
+                if s.forward.len() > 0 { v.button_styled("next", "Adelante", btn, .Forward) }
+                v.button_styled("up", "Subir", btn, .Up)
+                if !wide { v.button_styled("home", "Inicio", btn, .Place(0)) }
+                v.space()
+                v.button_styled("reload", "Recargar", btn, .Refresh)
+                v.button_styled("hidden", if s.hidden { "Ocultar" } else { "Ver ocultos" }, btn, .Hidden)
+                v.button_styled("layout", if s.list { "Iconos" } else { "Lista" }, btn, .Layout)
+            }
+            v.text_box("path", s.path, .Fill, .Hug, muted)
+            ui.kit.divider_h(mut v, "line", .Dark)
+            if s.error { v.text("error", "Ubicación no disponible. Revisa el montaje o los permisos.", muted) }
+            if n == 0 && !s.error { v.text("empty", "Sin elementos visibles", muted) }
+            v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
+                v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
+                    let count = (n + cols - 1) / cols
+                    for r in 0..count {
+                        v.row("line${r}", ui.Box {}) { mut v =>
+                            for c in 0..cols {
+                                let i = r * cols + c
+                                if i < n { tile(mut v, s.rows[i], i, s.selected == s.rows[i].name, s.list, cell, p) }
+                            }
+                        }
+                    }
+                }
+            }
+            let detail = if s.selected == "" { "Solo lectura" } else { s.selected.clone() }
+            v.text("status", "${n} de ${total} elementos   ·   ${detail}", muted)
+        }
+    }
+}
+
+fn draw(app: App, mut v: ui.View<Msg>) {
+    let p = app.pal
+    let root = v.style(ui.Style { bg: .Some(ink(p.bg)) })
+    let title = v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
+    let ix = app.active
+    let n = app.tabs.len()
+    let capacity = if v.width() < 620.0 { 1u64 } else { ((v.width() - 300.0) / 158.0).to_u64() }
+    let first = if ix >= capacity { ix - capacity + 1 } else { 0u64 }
+    let action = v.style(ui.Style { radius: 8.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)) })
+    v.col("app", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.row("tabs", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), align: .Center }) { mut v =>
+            v.col("logo", ui.Box { w: .Fixed(34.0), h: .Fixed(32.0), align: .Center, justify: .Center,
+                style: v.style(ui.Style { radius: 9.0, bg: .Some(ink(p.accent)) }) }) { mut v =>
+                symbol(mut v, 10, ink(p.on_accent))
+            }
+            if first > 0 { v.button_styled("left", "‹", action, .Switch(first - 1)) }
+            for i in first..(first + capacity) {
+                if i < n {
+                    let path = app.tabs[i].path.clone()
+                    let name = if path == app.tabs[i].home { "Inicio" } else if path == "/" { "Equipo" } else { std.path.file_name(path) ?? "/" }
+                    let bg = if ix == i { ink(p.active) } else { ink(p.panel) }
+                    let fg = if ix == i { ink(p.selected) } else { ink(p.fg) }
+                    let st = v.style(ui.Style { bg: .Some(bg), radius: 9.0, clip_children: true })
+                    let tab = v.style(ui.Style { color: .Some(fg), bg: .Some(bg), hover_bg: .Some(ink(p.hover)), hover_color: .Some(ink(p.fg)), clip_children: true })
+                    v.row("tab${i}", ui.Box { w: .Fixed(150.0), h: .Fixed(34.0), style: st, align: .Center }) { mut v =>
+                        v.button_box("switch", name, .Fill, .Fill, tab, .Switch(i))
+                        if n > 1 { v.button_box("close", "×", .Fixed(31.0), .Fill, tab, .CloseTab(i)) }
+                    }
+                }
+            }
+            if first + capacity < n { v.button_styled("right", "›", action, .Switch(first + capacity)) }
+            v.button_box("add", "+", .Fixed(33.0), .Fixed(32.0), action, .NewTab)
+            v.space()
+            v.text("version", "Vein Files  0.3.0", title)
+        }
+        browser(app.tabs[ix], ix, mut v, p)
+    }
+}

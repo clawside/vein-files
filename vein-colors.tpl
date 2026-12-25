@@ -1,0 +1,10 @@
+{{ colors.surface.default.hex }}
+{{ colors.surface_container.default.hex }}
+{{ colors.on_surface.default.hex }}
+{{ colors.on_surface_variant.default.hex }}
+{{ colors.primary.default.hex }}
+{{ colors.primary_container.default.hex }}
+{{ colors.on_primary_container.default.hex }}
+{{ colors.outline_variant.default.hex }}
+{{ colors.surface_container_high.default.hex }}
+{{ colors.on_primary.default.hex }}
