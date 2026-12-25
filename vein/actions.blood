@@ -1,7 +1,11 @@
 namespace vein
 
 fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
-    if e.kind is .Down { button: .Right, .. } { return .Send(.Menu(i)) }
+    if e.kind is .Down { button: .Right, .. } {
+        let x = (e.rect.x + e.x).to_u32()
+        let y = (e.rect.y + e.y).to_u32()
+        return .Send(.Menu(i, x, y))
+    }
     .Pass
 }
 
@@ -13,11 +17,11 @@ fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
     let path = std.path.join(here, name)
     s.menu = false
     if code == 0 && s.directory { visit(mut s, path); return }
-    if code >= 5 { return }
+    if code == 5 || code > 7 { return }
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
     let base = std.path.parent(exe) ?? ""
     if base == "" { s.notice = "No se encontró el asistente"; return }
-    let ops = ["open", "choose", "edit", "rename", "trash"]
+    let ops = ["open", "choose", "edit", "rename", "trash", "extract", "mount"]
     let cmd = std.sys.command("/usr/bin/python3")
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
@@ -34,7 +38,7 @@ fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn arrow(mut v: ui.View<Msg>, k: str, id: u64, label: str, enabled: bool, msg: Msg, p: Palette) {
-    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), radius: 8.0 })
+    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), radius: 8.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     v.col(k, ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: st, align: .Center, justify: .Center }) { mut v =>
         if enabled { v.on_click(msg) }
         v.describe(0u8, label)

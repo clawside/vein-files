@@ -1,8 +1,131 @@
 """Diálogos de escritorio para Vein Files en Linux."""
 import ctypes
 import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
 from gi.repository import Gio, GLib
+
+ARCHIVE_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2")
+TAR_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".tar")
+ISO_EXTS = (".iso", ".img")
+
+
+def is_archive(path):
+    return path.lower().endswith(ARCHIVE_EXTS)
+
+
+def is_iso(path):
+    return path.lower().endswith(ISO_EXTS)
+
+
+def is_appimage(path):
+    return path.lower().endswith(".appimage")
+
+
+def stem(path):
+    name = os.path.basename(path)
+    low = name.lower()
+    for ext in sorted(ARCHIVE_EXTS, key=len, reverse=True):
+        if low.endswith(ext):
+            base = name[:-len(ext)]
+            if base:
+                return base
+    return name
+
+
+def unique_dir(base):
+    dest = base
+    n = 2
+    while os.path.exists(dest):
+        dest = "%s (%d)" % (base, n)
+        n += 1
+    return dest
+
+
+def notify(text, detail=""):
+    dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=text)
+    if detail:
+        dlg.format_secondary_text(detail)
+    dlg.run()
+    dlg.destroy()
+
+
+def extract_archive(path):
+    if not is_archive(path):
+        raise ValueError("Este archivo no es un formato de archivo compatible.")
+    dest = unique_dir(os.path.join(os.path.dirname(path), stem(path)))
+    dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, text="¿Extraer este archivo?")
+    dlg.format_secondary_text("%s\n→ %s" % (os.path.basename(path), dest))
+    dlg.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    dlg.add_button("Extraer", Gtk.ResponseType.OK)
+    if dlg.run() != Gtk.ResponseType.OK:
+        return False
+    os.makedirs(dest, exist_ok=True)
+    low = path.lower()
+    if low.endswith(".zip"):
+        cmd = ["unzip", "-q", "-o", path, "-d", dest]
+    elif low.endswith(".rar"):
+        cmd = ["unrar", "x", "-o+", "-inul", "-p-", path, dest + os.sep]
+    elif low.endswith(TAR_EXTS):
+        cmd = ["tar", "-xf", path, "-C", dest]
+    else:
+        cmd = ["7z", "x", "-y", "-bd", "-bso0", "-bsp0", "-o" + dest, path]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        if done.returncode != 0:
+            detail = (done.stderr or done.stdout or "").strip().splitlines()[-4:]
+            raise ValueError("\n".join(detail) or "La herramienta de extracción falló.")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc))
+    notify("Archivo extraído", dest)
+    return True
+
+
+def mount_iso(path):
+    done = subprocess.run(["udisksctl", "loop-setup", "-f", path, "-r", "--no-user-interaction"],
+                          capture_output=True, text=True, errors="replace")
+    out = (done.stdout or "") + (done.stderr or "")
+    match = re.search(r"(/dev/loop\d+)", out)
+    if done.returncode != 0 or not match:
+        raise ValueError(out.strip() or "No se pudo configurar el dispositivo de bucle.")
+    device = match.group(1)
+    mounted = subprocess.run(["udisksctl", "mount", "-b", device, "--no-user-interaction"],
+                             capture_output=True, text=True, errors="replace")
+    mout = (mounted.stdout or "") + (mounted.stderr or "")
+    if mounted.returncode != 0:
+        raise ValueError(mout.strip() or "No se pudo montar la imagen.")
+    where = re.search(r"\bat\s+(.+?)\.?\s*$", mout, re.MULTILINE)
+    point = where.group(1).strip() if where else device
+    notify("Imagen montada", point)
+    return True
+
+
+def mount_appimage(path):
+    if not os.access(path, os.X_OK):
+        os.chmod(path, os.stat(path).st_mode | 0o111)
+    log = tempfile.NamedTemporaryFile(prefix="vein-file-mount-", delete=False)
+    proc = subprocess.Popen([path, "--appimage-mount"], stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=subprocess.DEVNULL, start_new_session=True)
+    point = ""
+    for _ in range(80):
+        time.sleep(0.1)
+        try:
+            with open(log.name, "r", errors="replace") as fh:
+                text = fh.read().strip()
+        except OSError:
+            text = ""
+        if text:
+            point = text.splitlines()[0].strip()
+            break
+        if proc.poll() is not None:
+            break
+    if not point or not os.path.isdir(point):
+        raise ValueError("No se pudo montar el AppImage. Comprueba FUSE y que el archivo sea válido.")
+    notify("AppImage montado", point)
+    return True
 
 
 def rename(path, name):
@@ -24,7 +147,18 @@ def perform(op, path):
         raise ValueError("El elemento ya no está disponible.")
     item = Gio.File.new_for_path(path)
     if op == "open":
-        return Gio.AppInfo.launch_default_for_uri(item.get_uri(), None)
+        try:
+            return Gio.AppInfo.launch_default_for_uri(item.get_uri(), None)
+        except GLib.Error:
+            op = "choose"
+    if op == "extract":
+        return extract_archive(path)
+    if op == "mount":
+        if is_appimage(path):
+            return mount_appimage(path)
+        if is_iso(path):
+            return mount_iso(path)
+        raise ValueError("Solo se pueden montar imágenes ISO y AppImage.")
     if op == "edit":
         if not os.path.isfile(path):
             raise ValueError("Selecciona un archivo de texto.")

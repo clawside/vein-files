@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64) }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -10,6 +10,8 @@ struct State {
     forward: Vec<str> = []
     list: bool = false
     notice: str = ""
+    mx: f32 = 0.0
+    my: f32 = 0.0
     child: str = ""
     menu: bool = false
     directory: bool = false
@@ -63,11 +65,13 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .CloseTab(_) => ()
         .Switch(_) => ()
         .Action(_) => ()
-        .Menu(i) => {
+        .Menu(i, x, y) => {
             if i < s.rows.len() {
                 s.selected = s.rows[i].name.clone()
                 s.directory = s.rows[i].kind == .Dir
                 s.menu = true
+                s.mx = x.to_f32()
+                s.my = y.to_f32()
             }
         }
         .Down => {
@@ -167,6 +171,15 @@ fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
     if msg is .Action(code) {
         let i = app.active
         action(mut app.tabs[i], code)
+    } else if msg is .Open(row) {
+        let i = app.active
+        if row < app.tabs[i].rows.len() && app.tabs[i].rows[row].kind != .Dir {
+            let name = app.tabs[i].rows[row].name.clone()
+            app.tabs[i].selected = name
+            app.tabs[i].directory = false
+            app.tabs[i].menu = true
+            action(mut app.tabs[i], 0)
+        } else { update(mut app, msg) }
     } else { update(mut app, msg) }
     move cmds
 }
