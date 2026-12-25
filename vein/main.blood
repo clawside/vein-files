@@ -121,8 +121,14 @@ pub fn main() -> u8 {
     let data = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share") }
     let user = provide { std.sys.SystemEnv } { std.sys.Env.var("USER") ?? (std.path.file_name(home) ?? "") }
     let runtime = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/user/unknown" }
-    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
         desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
+        let args = std.os.args()
+        if args.len() > 0u64 {
+            let arg = args[0].clone()
+            let kind = try { std.sys.Fs.stat(arg)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+            if kind == .Dir { load(mut s, arg, false) }
+        }
         let app = App { theme: std.path.join(config, "vein-files/colors") }
         reload_theme(mut app)
         app.tabs.push(move s)
