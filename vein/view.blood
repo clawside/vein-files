@@ -35,23 +35,23 @@ fn glyph(mut v: ui.View<Msg>, e: std.sys.DirEntry, p: Palette) {
     }
 }
 
-fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool) {
+fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool, shown: str) {
     let bg = if selected { ink(p.active) } else { ui.Color.clear() }
     let st = v.style(ui.Style { radius: 2.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)),
         border: .Some(if selected { ink(p.accent) } else { ui.Color.clear() }), border_w: 1.0, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
     let name_style = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
     if list {
         v.row("entry${i}", ui.Box { style: st, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
-            v.describe(0u8, e.name)
+            v.describe(0u8, shown)
             let kind = if e.kind == .Dir { txt(english, "Carpeta", "Folder") } else if e.kind == .Symlink { txt(english, "Enlace", "Link") } else { txt(english, "Archivo", "File") }
             v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
-            v.text_box("name", e.name, .Fill, .Hug, name_style)
+            v.text_box("name", shown, .Fill, .Hug, name_style)
         }
     } else {
         v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            v.describe(0u8, e.name)
+            v.describe(0u8, shown)
             glyph(mut v, e, p)
-            v.text_box("name", e.name, .Fill, .Hug, name_style)
+            v.text_box("name", shown, .Fill, .Hug, name_style)
         }
     }
     v.on_input(|move e| context(i, move e))
@@ -121,7 +121,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                 v.button_styled("hidden", if s.hidden { txt(s.english, "Ocultar", "Hide") } else { txt(s.english, "Ver ocultos", "Show hidden") }, btn, .Hidden)
                 v.button_styled("layout", if s.list { txt(s.english, "Iconos", "Icons") } else { txt(s.english, "Lista", "List") }, btn, .Layout)
             }
-            v.text_box("path", s.path, .Fill, .Hug, muted)
+            v.text_box("path", view_path(s), .Fill, .Hug, muted)
             ui.kit.divider_h(mut v, "line", .Dark)
             if s.notice != "" { v.text("note", s.notice, muted) }
             if s.error { v.text("error", txt(s.english, "Ubicación no disponible. Revisa el montaje o los permisos.", "Location unavailable. Check the mount or permissions."), muted) }
@@ -135,7 +135,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                             v.row("line${r}", ui.Box {}) { mut v =>
                                 for c in 0..cols {
                                     let i = r * cols + c
-                                    if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english) }
+                                    if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
                                 }
                             }
                         }
@@ -148,7 +148,8 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
             } else if s.selected == "" {
                 if s.english { "${n} of ${total} items" } else { "${n} de ${total} elementos" }
             } else {
-                if s.english { "${n} of ${total} items   ·   ${s.selected}" } else { "${n} de ${total} elementos   ·   ${s.selected}" }
+                let sel_disp = entry_display(s, s.selected)
+                if s.english { "${n} of ${total} items   ·   ${sel_disp}" } else { "${n} de ${total} elementos   ·   ${sel_disp}" }
             }
             v.text_box("status", status, .Fill, .Hug, muted)
         }
@@ -214,7 +215,7 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                     transition: .Curve(ui.motion.SETTLE.enter)
                 })
                 v.col("ctx_panel", ui.Box { w: .Fixed(mw), style: panel, gap: 2.0 }) { mut v =>
-                    let title = if blank { txt(english, "Papelera", "Trash") } else { s.selected.clone() }
+                    let title = if blank { txt(english, "Papelera", "Trash") } else { entry_display(s, s.selected) }
                     v.text_box("ctx_title", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
                     menu_sep(mut v, "ctx_sep0", p)
                     if blank {
@@ -269,7 +270,9 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 if i < n {
                     let path = app.tabs[i].path.clone()
                     let english = app.tabs[i].english
-                    let name = if path == app.tabs[i].home { txt(english, "Inicio", "Home") } else if path == "/" { txt(english, "Equipo", "Computer") } else { std.path.file_name(path) ?? "/" }
+                    let np = app.tabs[i].places.len()
+                    let root = if np >= 2u64 { app.tabs[i].places[np - 2u64].clone() } else { "" }
+                    let name = tab_title(root, path, english, app.tabs[i].home.clone())
                     let bg = if ix == i { ink(p.active) } else { ink(p.panel) }
                     let fg = if ix == i { ink(p.selected) } else { ink(p.fg) }
                     let st = v.style(ui.Style { bg: .Some(bg), radius: 2.0, border: .Some(if ix == i { ink(p.accent) } else { ink(p.edge) }), border_w: 1.0, clip_children: true, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })

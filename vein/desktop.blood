@@ -50,6 +50,127 @@ fn txt(english: bool, es: str, en: str) -> str {
     if english { en.clone() } else { es.clone() }
 }
 
+
+fn kv_value(text: str, key: str) -> str {
+    for part in std.text.split(text, ",") {
+        let bits = std.text.split(part, "=")
+        if bits.len() >= 2u64 {
+            if bits[0].trim() == key { return bits[1].trim().clone() }
+        }
+    }
+    ""
+}
+
+fn mount_display(name: str) -> str {
+    if name.starts_with("smb-share:") {
+        let kv = std.text.strip_prefix(name, "smb-share:") ?? ""
+        let server = kv_value(kv, "server")
+        let share = kv_value(kv, "share")
+        let user = kv_value(kv, "user")
+        if server != "" && share != "" {
+            if user != "" { return "smb://${user}@${server}/${share}" }
+            return "smb://${server}/${share}"
+        }
+    }
+    if name.starts_with("sftp:") {
+        let kv = std.text.strip_prefix(name, "sftp:") ?? ""
+        let host = kv_value(kv, "host")
+        let user = kv_value(kv, "user")
+        let port = kv_value(kv, "port")
+        if host != "" {
+            let auth = if user != "" { "${user}@${host}" } else { host.clone() }
+            if port != "" && port != "22" { return "sftp://${auth}:${port}/" }
+            return "sftp://${auth}/"
+        }
+    }
+    if name.starts_with("ftp:") {
+        let kv = std.text.strip_prefix(name, "ftp:") ?? ""
+        let host = kv_value(kv, "host")
+        let user = kv_value(kv, "user")
+        let port = kv_value(kv, "port")
+        if host != "" {
+            let auth = if user != "" { "${user}@${host}" } else { host.clone() }
+            if port != "" && port != "21" { return "ftp://${auth}:${port}/" }
+            return "ftp://${auth}/"
+        }
+    }
+    if name.starts_with("afp:") {
+        let kv = std.text.strip_prefix(name, "afp:") ?? ""
+        let host = kv_value(kv, "host")
+        let user = kv_value(kv, "user")
+        if host != "" {
+            if user != "" { return "afp://${user}@${host}/" }
+            return "afp://${host}/"
+        }
+    }
+    if name.starts_with("davs:") || name.starts_with("dav:") {
+        let secure = name.starts_with("davs:")
+        let kv = if secure { std.text.strip_prefix(name, "davs:") ?? "" } else { std.text.strip_prefix(name, "dav:") ?? "" }
+        let host = kv_value(kv, "host")
+        let port = kv_value(kv, "port")
+        let path = kv_value(kv, "path")
+        if host != "" {
+            let scheme = if secure { "davs" } else { "dav" }
+            let tail = if path != "" { "/${path}" } else { "/" }
+            if port != "" && port != "80" && port != "443" { return "${scheme}://${host}:${port}${tail}" }
+            return "${scheme}://${host}${tail}"
+        }
+    }
+    if name.starts_with("nfs:") {
+        let kv = std.text.strip_prefix(name, "nfs:") ?? ""
+        let host = kv_value(kv, "host")
+        let path = kv_value(kv, "path")
+        if host != "" {
+            if path != "" {
+                let rel = std.text.strip_prefix(path, "/") ?? path.clone()
+                return "nfs://${host}/${rel}"
+            }
+            return "nfs://${host}/"
+        }
+    }
+    name.clone()
+}
+
+fn gvfs_root(s: State) -> str {
+    let n = s.places.len()
+    if n >= 2u64 { s.places[n - 2u64].clone() } else { "" }
+}
+
+fn entry_display(s: State, name: str) -> str {
+    let root = gvfs_root(s)
+    if root != "" && s.path == root { return mount_display(name) }
+    name.clone()
+}
+
+fn view_path(s: State) -> str {
+    let root = gvfs_root(s)
+    if root == "" || !(s.path == root || s.path.starts_with("${root}/")) { return s.path.clone() }
+    if s.path == root { return txt(s.english, "Red", "Network") }
+    let prefix = "${root}/"
+    let rest = std.text.strip_prefix(s.path, prefix) ?? ""
+    let parts = std.text.split(rest, "/")
+    if parts.len() == 0u64 { return s.path.clone() }
+    let head = mount_display(parts[0])
+    if parts.len() == 1u64 { return head }
+    let tail: Vec<str> = []
+    for j in 1..parts.len() { tail.push(parts[j].clone()) }
+    let joined = std.text.join(tail, "/")
+    "${head}/${joined}"
+}
+
+fn tab_title(root: str, path: str, english: bool, home: str) -> str {
+    if path == home { return txt(english, "Inicio", "Home") }
+    if path == "/" { return txt(english, "Equipo", "Computer") }
+    if root != "" && path == root { return txt(english, "Red", "Network") }
+    if root != "" && path.starts_with("${root}/") {
+        let rest = std.text.strip_prefix(path, "${root}/") ?? ""
+        let parts = std.text.split(rest, "/")
+        if parts.len() == 1u64 { return mount_display(parts[0]) }
+        if parts.len() > 1u64 { return parts[parts.len() - 1u64].clone() }
+    }
+    std.path.file_name(path) ?? "/"
+}
+
 fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
     s.home = home.clone()
     s.media = media.clone()

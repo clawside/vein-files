@@ -104,6 +104,32 @@ test "vein matugen refresh and fallback" {
 
 
 
+
+test "vein network paths use human readable URIs" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        s.path = "/gvfs"
+        assert view_path(s) == "Red"
+        let mpath = "/gvfs/smb-share:server=desk,share=datos"
+        s.path = mpath.clone()
+        assert view_path(s) == "smb://desk/datos"
+        s.path = "/gvfs/smb-share:server=desk,share=datos/backups"
+        assert view_path(s) == "smb://desk/datos/backups"
+        assert mount_display("smb-share:server=desk,share=datos") == "smb://desk/datos"
+        assert mount_display("sftp:host=server,user=claw") == "sftp://claw@server/"
+        assert mount_display("ftp:host=files.example,port=2121") == "ftp://files.example:2121/"
+        assert mount_display("davs:host=cloud.example,path=remote.php/dav") == "davs://cloud.example/remote.php/dav"
+        assert mount_display("nfs:host=nas,path=/export/share") == "nfs://nas/export/share"
+        assert tab_title("/gvfs", "/gvfs", false, "/home/test") == "Red"
+        assert tab_title("/gvfs", mpath, false, "/home/test") == "smb://desk/datos"
+        let s2 = State {}
+        desktop(mut s2, "/home/test", "/", "/data", "/media", "/gvfs")
+        s2.path = "/gvfs"
+        assert entry_display(s2, "smb-share:server=desk,share=datos") == "smb://desk/datos"
+    }
+}
+
 test "vein network entries parse and localize" {
     let s = State {}
     apply_net_lines(mut s, "smb://DESK/datos\tDESK · datos (SMB)\nsftp://claw@server/\tserver (SFTP)\n")

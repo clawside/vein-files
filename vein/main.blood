@@ -306,6 +306,14 @@ fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
             app.tabs[i].menu = true
             action(mut app.tabs[i], 0)
         } else { update(mut app, msg) }
+    } else if msg is .Place(i) {
+        update(mut app, msg)
+        let ix = app.active
+        let n = app.tabs[ix].places.len()
+        if n >= 2u64 && i == n - 2u64 && app.tabs[ix].rows.len() == 1u64 && app.tabs[ix].rows[0].kind == .Dir {
+            let dest = std.path.join(app.tabs[ix].path, app.tabs[ix].rows[0].name)
+            visit(mut app.tabs[ix], dest)
+        }
     } else if msg is .Net(k) {
         let ix = app.active
         if k < app.tabs[ix].nets.len() {
