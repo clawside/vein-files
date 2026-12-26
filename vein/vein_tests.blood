@@ -125,6 +125,35 @@ test "vein thumbnails scan image rows and map metadata" {
     assert format_label("nota") == "—"
 }
 
+
+test "vein address bar navigates to typed paths" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/home")?
+        std.sys.Fs.create_dir("/home/test")?
+        std.sys.Fs.create_dir("/home/test/sub")?
+        std.sys.Fs.create_dir("/tmp")?
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        assert s.path == "/home/test"
+        assert s.address == "/home/test"
+        apply(mut s, .Address("~"))
+        apply(mut s, .Go)
+        assert s.path == "/home/test"
+        apply(mut s, .Address("sub"))
+        apply(mut s, .Go)
+        assert s.path == "/home/test/sub"
+        apply(mut s, .Address("/tmp/"))
+        apply(mut s, .Go)
+        assert s.path == "/tmp"
+        assert s.address == "/tmp"
+        assert s.back.len() == 2u64
+        apply(mut s, .Address("/no-existe"))
+        apply(mut s, .Go)
+        assert s.path == "/tmp"
+        assert s.notice != ""
+    }
+}
+
 test "vein network paths use human readable URIs" {
     provide { std.sys.MemFs } {
         let s = State {}

@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset, Poll, Thumbs }
+@derive(Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset, Poll, Thumbs, Address(str), Go }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -28,6 +28,7 @@ struct State {
     total: u64 = 0
     hidden: bool = false
     error: bool = false
+    address: str = ""
     net_up: bool = false
     pv_src: str = ""
     pv_kind: str = ""
@@ -99,6 +100,7 @@ fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
     s.total = entries.len()
     s.error = false
     s.hidden = hidden
+    s.address = path.clone()
     s.thumbs_dirty = true
 }
 
@@ -109,6 +111,44 @@ fn visit(mut s: State, dest: str) needs { std.sys.Fs } {
     if !s.error && old != s.path {
         s.back.push(move old)
         s.forward = []
+    }
+}
+
+fn go_address(mut s: State) needs { std.sys.Fs } {
+    let raw = s.address.trim().clone()
+    if raw == "" {
+        s.notice = txt(s.english, "Escribe una ruta.", "Enter a path.")
+        return
+    }
+    let expanded = if raw == "~" {
+        s.home.clone()
+    } else if raw.starts_with("~/") {
+        let rest = (std.text.strip_prefix(raw.clone(), "~/") ?? "").clone()
+        std.path.join(s.home.clone(), rest)
+    } else {
+        raw.clone()
+    }
+    let t0 = if expanded.starts_with("/") { expanded.clone() } else { std.path.join(s.path.clone(), expanded.clone()) }
+    let target = if t0.len > 1u64 && t0.ends_with("/") {
+        (std.text.strip_suffix(t0.clone(), "/") ?? t0.clone()).clone()
+    } else {
+        t0.clone()
+    }
+    let is_dir = try {
+        std.sys.Fs.stat(target.clone())?.kind == .Dir
+    } catch {
+        std.sys.IoError { .. } => {
+            s.notice = txt(s.english, "Ruta no encontrada: ${target}", "Path not found: ${target}")
+            return
+        }
+    }
+    if !is_dir {
+        s.notice = txt(s.english, "La ruta no es una carpeta: ${target}", "Not a folder: ${target}")
+        return
+    }
+    visit(mut s, target)
+    if s.error {
+        s.notice = txt(s.english, "No se pudo abrir la ruta: ${s.address}", "Could not open path: ${s.address}")
     }
 }
 
@@ -125,6 +165,8 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .ZoomReset => ()
         .Poll => ()
         .Thumbs => ()
+        .Address(value) => { s.address = value.clone() }
+        .Go => go_address(mut s)
         .Menu(i, x, y) => {
             if i < s.rows.len() {
                 let name = s.rows[i].name.clone()

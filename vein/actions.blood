@@ -139,11 +139,12 @@ fn usb_mount() -> bool needs { std.sys.Fs, std.sys.Process } {
     output.status is std.sys.Exit.Code { code: 0 }
 }
 
-fn arrow(mut v: ui.View<Msg>, k: str, id: u64, label: str, enabled: bool, msg: Msg, p: Palette) {
+fn arrow(mut v: ui.View<Msg>, k: str, id: u64, label: str, enabled: bool, move msg: Msg, p: Palette) {
     let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let ink_c = if enabled { ink(p.fg) } else { ui.Color.from_rgb(p.muted, 0.38) }
     v.col(k, ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), style: st, align: .Center, justify: .Center }) { mut v =>
-        if enabled { v.on_click(msg) }
+        if enabled { v.on_click(move msg) }
         v.describe(0u8, label)
-        symbol(mut v, id, ink(if enabled { p.fg } else { p.edge }))
+        symbol(mut v, id, ink_c)
     }
 }

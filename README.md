@@ -21,7 +21,7 @@ Open **Downloads** in one tab and **Documents** in another. You can browse the f
 
 ## What's new in 0.4.0
 
-The interface uses a graphite palette with a single red vein that marks the active tab, place and file. Image tiles and list rows render native thumbnails as soon as a folder opens, and the preview pane shows the selected photo or text file with its format and dimensions or line count. Selections, menus, thumbnails and preview changes use short settle transitions.
+The interface uses a graphite palette with a single red vein that marks the active tab, place and file, and rounded line icons throughout. The header carries back and forward chevrons beside the Vein Files mark, while the toolbar path is an editable address bar: type an absolute path, `~`, `~/folder` or a folder relative to the current one and press Enter. Image tiles and list rows render native thumbnails as soon as a folder opens, and the preview pane shows the selected photo or text file with its format and dimensions or line count. Selections, menus, thumbnails and preview changes use short settle transitions.
 
 | Control | Action |
 | --- | --- |
