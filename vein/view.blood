@@ -35,23 +35,23 @@ fn glyph(mut v: ui.View<Msg>, e: std.sys.DirEntry, p: Palette) {
     }
 }
 
-fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette) {
+fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool) {
     let bg = if selected { ink(p.active) } else { ui.Color.clear() }
     let st = v.style(ui.Style { radius: 2.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)),
         border: .Some(if selected { ink(p.accent) } else { ui.Color.clear() }), border_w: 1.0, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
-    let txt = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
+    let name_style = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
     if list {
         v.row("entry${i}", ui.Box { style: st, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
             v.describe(0u8, e.name)
-            let kind = if e.kind == .Dir { "Carpeta" } else if e.kind == .Symlink { "Enlace" } else { "Archivo" }
+            let kind = if e.kind == .Dir { txt(english, "Carpeta", "Folder") } else if e.kind == .Symlink { txt(english, "Enlace", "Link") } else { txt(english, "Archivo", "File") }
             v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
-            v.text_box("name", e.name, .Fill, .Hug, txt)
+            v.text_box("name", e.name, .Fill, .Hug, name_style)
         }
     } else {
         v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
             v.describe(0u8, e.name)
             glyph(mut v, e, p)
-            v.text_box("name", e.name, .Fill, .Hug, txt)
+            v.text_box("name", e.name, .Fill, .Hug, name_style)
         }
     }
     v.on_input(|move e| context(i, move e))
@@ -72,7 +72,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
             let rail = v.style(ui.Style { bg: .Some(ink(p.panel)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 0.0, pad: ui.Insets.all(12.0) })
             v.scroll("sidebar", ui.Box { w: .Fixed(220.0), h: .Fill, style: rail }) { mut v =>
                 v.col("places", ui.Box { gap: 5.0 }) { mut v =>
-                    v.text_box("section", "LUGARES", .Fill, .Fixed(32.0), muted)
+                    v.text_box("section", txt(s.english, "LUGARES", "PLACES"), .Fill, .Fixed(32.0), muted)
                     for j in 0..s.places.len() {
                         if j == 2 || j == 7 || j == s.places.len() - 1u64 {
                             v.col("gap${j}", ui.Box { h: .Fixed(19.0), justify: .Center }) { mut v =>
@@ -97,33 +97,43 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
         }
         v.col("main", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
             v.row("actions", ui.Box { gap: 5.0, align: .Center }) { mut v =>
-                arrow(mut v, "prev", 11, "Atrás", s.back.len() > 0, .Back, p)
-                arrow(mut v, "next", 12, "Adelante", s.forward.len() > 0, .Forward, p)
-                if !wide { v.button_styled("home", "Inicio", btn, .Place(0)) }
+                arrow(mut v, "prev", 11, txt(s.english, "Atrás", "Back"), s.back.len() > 0, .Back, p)
+                arrow(mut v, "next", 12, txt(s.english, "Adelante", "Forward"), s.forward.len() > 0, .Forward, p)
+                if !wide { v.button_styled("home", txt(s.english, "Inicio", "Home"), btn, .Place(0)) }
                 v.space()
-                v.button_styled("reload", "Recargar", btn, .Refresh)
-                v.button_styled("hidden", if s.hidden { "Ocultar" } else { "Ver ocultos" }, btn, .Hidden)
-                v.button_styled("layout", if s.list { "Iconos" } else { "Lista" }, btn, .Layout)
+                v.button_styled("reload", txt(s.english, "Recargar", "Reload"), btn, .Refresh)
+                v.button_styled("hidden", if s.hidden { txt(s.english, "Ocultar", "Hide") } else { txt(s.english, "Ver ocultos", "Show hidden") }, btn, .Hidden)
+                v.button_styled("layout", if s.list { txt(s.english, "Iconos", "Icons") } else { txt(s.english, "Lista", "List") }, btn, .Layout)
             }
             v.text_box("path", s.path, .Fill, .Hug, muted)
             ui.kit.divider_h(mut v, "line", .Dark)
             if s.notice != "" { v.text("note", s.notice, muted) }
-            if s.error { v.text("error", "Ubicación no disponible. Revisa el montaje o los permisos.", muted) }
-            if n == 0 && !s.error { v.text("empty", "Sin elementos visibles", muted) }
-            v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
-                v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
-                    let count = (n + cols - 1) / cols
-                    for r in 0..count {
-                        v.row("line${r}", ui.Box {}) { mut v =>
-                            for c in 0..cols {
-                                let i = r * cols + c
-                                if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p) }
+            if s.error { v.text("error", txt(s.english, "Ubicación no disponible. Revisa el montaje o los permisos.", "Location unavailable. Check the mount or permissions."), muted) }
+            if n == 0 && !s.error { v.text("empty", txt(s.english, "Sin elementos visibles", "No visible items"), muted) }
+            let at_trash = s.trash != "" && s.path == s.trash
+            v.col("files_wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
+                    v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
+                        let count = (n + cols - 1) / cols
+                        for r in 0..count {
+                            v.row("line${r}", ui.Box {}) { mut v =>
+                                for c in 0..cols {
+                                    let i = r * cols + c
+                                    if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english) }
+                                }
                             }
                         }
                     }
                 }
             }
-            let status = if s.picked.len() > 1u64 { "${n} de ${total} elementos   ·   ${s.picked.len()} seleccionados" } else if s.selected == "" { "${n} de ${total} elementos" } else { "${n} de ${total} elementos   ·   ${s.selected}" }
+            v.on_input(|move e| blank_context(at_trash, move e))
+            let status = if s.picked.len() > 1u64 {
+                if s.english { "${n} of ${total} items   ·   ${s.picked.len()} selected" } else { "${n} de ${total} elementos   ·   ${s.picked.len()} seleccionados" }
+            } else if s.selected == "" {
+                if s.english { "${n} of ${total} items" } else { "${n} de ${total} elementos" }
+            } else {
+                if s.english { "${n} of ${total} items   ·   ${s.selected}" } else { "${n} de ${total} elementos   ·   ${s.selected}" }
+            }
             v.text_box("status", status, .Fill, .Hug, muted)
         }
     }
@@ -147,11 +157,14 @@ fn menu_item(mut v: ui.View<Msg>, key: str, label: str, msg: Msg, p: Palette) {
 fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
     let vw = v.width()
     let vh = v.height()
-    let arch = !s.directory && archive_name(s.selected)
-    let mountable = !s.directory && mount_name(s.selected)
-    let rows: f32 = if s.directory { 4.0 } else { 5.0 } + if arch { 1.0 } else { 0.0 } + if mountable { 1.0 } else { 0.0 }
+    let english = s.english
+    let trash = s.trash != "" && s.path == s.trash
+    let blank = s.blank_menu
+    let arch = !blank && !trash && !s.directory && archive_name(s.selected)
+    let mountable = !blank && !trash && !s.directory && mount_name(s.selected)
+    let rows: f32 = if blank || trash { 2.0 } else { if s.directory { 4.0 } else { 5.0 } + if arch { 1.0 } else { 0.0 } + if mountable { 1.0 } else { 0.0 } }
     let mw: f32 = 236.0
-    let title_bytes = s.selected.len()
+    let title_bytes = if blank { 0u64 } else { s.selected.len() }
     let title_lines = if title_bytes > 24u64 { (title_bytes + 23u64) / 24u64 } else { 1u64 }
     let title_extra = if title_lines > 1u64 { (title_lines - 1u64).to_f32() * 17.0 } else { 0.0 }
     let mh: f32 = 52.0 + rows * 36.0 + 12.0 + title_extra
@@ -185,16 +198,25 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                     transition: .Curve(ui.motion.SETTLE.enter)
                 })
                 v.col("ctx_panel", ui.Box { w: .Fixed(mw), style: panel, gap: 2.0 }) { mut v =>
-                    v.text_box("ctx_title", s.selected, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
+                    let title = if blank { txt(english, "Papelera", "Trash") } else { s.selected.clone() }
+                    v.text_box("ctx_title", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
                     menu_sep(mut v, "ctx_sep0", p)
-                    menu_item(mut v, "ctx_open", "Abrir", .Action(0), p)
-                    menu_item(mut v, "ctx_choose", "Abrir con…", .Action(1), p)
-                    if !s.directory { menu_item(mut v, "ctx_edit", "Editar", .Action(2), p) }
-                    if arch { menu_item(mut v, "ctx_extract", "Extraer aquí", .Action(6), p) }
-                    if mountable { menu_item(mut v, "ctx_mount", "Montar", .Action(7), p) }
-                    menu_sep(mut v, "ctx_sep1", p)
-                    menu_item(mut v, "ctx_rename", "Renombrar", .Action(3), p)
-                    menu_item(mut v, "ctx_trash", "Papelera", .Action(4), p)
+                    if blank {
+                        menu_item(mut v, "ctx_empty", txt(english, "Vaciar papelera", "Empty Trash"), .Action(9), p)
+                        menu_item(mut v, "ctx_restore_all", txt(english, "Restaurar todo", "Restore all"), .Action(10), p)
+                    } else if trash {
+                        menu_item(mut v, "ctx_restore", txt(english, "Recuperar", "Restore"), .Action(8), p)
+                        menu_item(mut v, "ctx_delete", txt(english, "Eliminar definitivamente", "Delete permanently"), .Action(11), p)
+                    } else {
+                        menu_item(mut v, "ctx_open", txt(english, "Abrir", "Open"), .Action(0), p)
+                        menu_item(mut v, "ctx_choose", txt(english, "Abrir con…", "Open with…"), .Action(1), p)
+                        if !s.directory { menu_item(mut v, "ctx_edit", txt(english, "Editar", "Edit"), .Action(2), p) }
+                        if arch { menu_item(mut v, "ctx_extract", txt(english, "Extraer aquí", "Extract here"), .Action(6), p) }
+                        if mountable { menu_item(mut v, "ctx_mount", txt(english, "Montar", "Mount"), .Action(7), p) }
+                        menu_sep(mut v, "ctx_sep1", p)
+                        menu_item(mut v, "ctx_rename", txt(english, "Renombrar", "Rename"), .Action(3), p)
+                        menu_item(mut v, "ctx_trash", txt(english, "Papelera", "Move to Trash"), .Action(4), p)
+                    }
                 }
             }
         }
@@ -230,7 +252,8 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             for i in first..(first + capacity) {
                 if i < n {
                     let path = app.tabs[i].path.clone()
-                    let name = if path == app.tabs[i].home { "Inicio" } else if path == "/" { "Equipo" } else { std.path.file_name(path) ?? "/" }
+                    let english = app.tabs[i].english
+                    let name = if path == app.tabs[i].home { txt(english, "Inicio", "Home") } else if path == "/" { txt(english, "Equipo", "Computer") } else { std.path.file_name(path) ?? "/" }
                     let bg = if ix == i { ink(p.active) } else { ink(p.panel) }
                     let fg = if ix == i { ink(p.selected) } else { ink(p.fg) }
                     let st = v.style(ui.Style { bg: .Some(bg), radius: 2.0, border: .Some(if ix == i { ink(p.accent) } else { ink(p.edge) }), border_w: 1.0, clip_children: true, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })

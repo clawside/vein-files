@@ -14,31 +14,46 @@ fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
     .Pass
 }
 
+fn blank_context(trash: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if !trash { return .Pass }
+    if e.kind is .Down { button: .Right, .. } {
+        let x = (e.rect.x + e.x).to_u32()
+        let y = (e.rect.y + e.y).to_u32()
+        return .Send(.BlankMenu(x, y))
+    }
+    .Pass
+}
+
 fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
-    if !s.menu || s.selected == "" { return }
+    if code == 5 { s.menu = false; s.blank_menu = false; return }
+    if !s.menu { return }
+    let background = code == 9 || code == 10
+    if !background && s.selected == "" { return }
     let name = s.selected.clone()
     let here = s.path.clone()
     let h = s.hidden
-    let path = std.path.join(here, name)
+    let english = s.english
+    let path = if background { s.trash.clone() } else { std.path.join(here, name.clone()) }
     s.menu = false
+    s.blank_menu = false
     if code == 0 && s.directory { visit(mut s, path); return }
-    if code == 5 || code > 7 { return }
+    let op = if code == 0 { "open" } else if code == 1 { "choose" } else if code == 2 { "edit" } else if code == 3 { "rename" } else if code == 4 { "trash" } else if code == 6 { "extract" } else if code == 7 { "mount" } else if code == 8 { "restore" } else if code == 9 { "empty-trash" } else if code == 10 { "restore-all" } else if code == 11 { "delete" } else { "" }
+    if op == "" { return }
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
     let base = std.path.parent(exe) ?? ""
-    if base == "" { s.notice = "No se encontró el asistente"; return }
-    let ops = ["open", "choose", "edit", "rename", "trash", "extract", "mount"]
+    if base == "" { s.notice = txt(english, "No se encontró el asistente", "Helper not found"); return }
     let cmd = std.sys.command("/usr/bin/python3")
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
-    std.sys.arg(mut cmd, ops[code])
+    std.sys.arg(mut cmd, op)
     std.sys.arg(mut cmd, path)
     let output = try { std.sys.Process.run_status(cmd)? } catch {
-        std.sys.IoError { .. } => { s.notice = "No se pudo iniciar Python"; return }
+        std.sys.IoError { .. } => { s.notice = txt(english, "No se pudo iniciar Python", "Could not start Python"); return }
     }
     if output.status is std.sys.Exit.Code { code: 0 } {
         if code >= 3 { load(mut s, here, h) }
     } else if !(output.status is std.sys.Exit.Code { code: 2 }) {
-        s.notice = "Acción fallida. Comprueba permisos, PyGObject y GTK 3."
+        s.notice = txt(english, "Acción fallida. Comprueba permisos, PyGObject y GTK 3.", "Action failed. Check permissions, PyGObject and GTK 3.")
     }
 }
 

@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -8,6 +8,9 @@ struct State {
     places: Vec<str> = []
     labels: Vec<str> = []
     media: str = ""
+    trash: str = ""
+    english: bool = false
+    blank_menu: bool = false
     back: Vec<str> = []
     forward: Vec<str> = []
     list: bool = false
@@ -67,6 +70,7 @@ fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
         s.child = if (std.path.parent(s.path) ?? "/") == path { s.path.clone() } else { "" }
     }
     s.menu = false
+    s.blank_menu = false
     s.path = path.clone()
     s.rows = move rows
     s.selected = ""
@@ -108,14 +112,22 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
                 s.selected = name
                 s.directory = s.rows[i].kind == .Dir
                 s.menu = true
+                s.blank_menu = false
                 s.mx = x.to_f32()
                 s.my = y.to_f32()
             }
+        }
+        .BlankMenu(x, y) => {
+            s.menu = true
+            s.blank_menu = true
+            s.mx = x.to_f32()
+            s.my = y.to_f32()
         }
         .Pick(i, ctrl, shift) => {
             if i < s.rows.len() {
                 let name = s.rows[i].name.clone()
                 s.menu = false
+                s.blank_menu = false
                 if shift && s.anchor != "" {
                     if index_of(s, s.anchor) is .Some(a) {
                         s.picked = pick_range(s, a, i)
@@ -205,6 +217,7 @@ pub fn main() -> u8 {
     let user = provide { std.sys.SystemEnv } { std.sys.Env.var("USER") ?? (std.path.file_name(home) ?? "") }
     let runtime = provide { std.sys.SystemEnv } { std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/user/unknown" }
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        s.english = system_english()
         desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
         let usb_ok = usb_mount()
         refresh_usb(mut s)
@@ -214,12 +227,19 @@ pub fn main() -> u8 {
             let kind = try { std.sys.Fs.stat(arg)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
             if kind == .Dir { load(mut s, arg, false) }
         }
-        if !usb_ok && s.notice == "" { s.notice = "No se pudo montar un USB. Revisa udisks2 y udisksctl." }
+        if !usb_ok && s.notice == "" { s.notice = txt(s.english, "No se pudo montar un USB. Revisa udisks2 y udisksctl.", "Could not mount a USB drive. Check udisks2 and udisksctl.") }
         let app = App { theme: std.path.join(config, "vein-files/colors") }
         reload_theme(mut app)
         app.tabs.push(move s)
         provide { ui.WindowHost } { ui.run("Vein Files", 990.0, 700.0, move app, draw, on) }
     }
+}
+
+fn system_english() -> bool needs { std.sys.Env } {
+    let a = std.sys.Env.var("LC_ALL") ?? ""
+    let b = if a == "" { std.sys.Env.var("LC_MESSAGES") ?? "" } else { a.clone() }
+    let c = if b == "" { std.sys.Env.var("LANG") ?? "" } else { b.clone() }
+    !(c.starts_with("es") || c.starts_with("ES") || c.starts_with("Es"))
 }
 
 fn reload_theme(mut app: App) needs { std.sys.Fs } {
@@ -248,6 +268,8 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
             tab.places = app.tabs[ix].places.clone()
             tab.labels = app.tabs[ix].labels.clone()
             tab.media = app.tabs[ix].media.clone()
+            tab.trash = app.tabs[ix].trash.clone()
+            tab.english = app.tabs[ix].english
             tab.list = app.tabs[ix].list
             load(mut tab, app.tabs[ix].path, app.tabs[ix].hidden)
             app.tabs.push(move tab)
@@ -282,7 +304,7 @@ fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
         let mounted = usb_mount()
         for t in 0..app.tabs.len() { refresh_usb(mut app.tabs[t]) }
         update(mut app, msg)
-        if !mounted { app.tabs[app.active].notice = "No se pudo montar un USB. Revisa udisks2 y udisksctl." }
+        if !mounted { let ai = app.active; let english = app.tabs[ai].english; app.tabs[ai].notice = txt(english, "No se pudo montar un USB. Revisa udisks2 y udisksctl.", "Could not mount a USB drive. Check udisks2 and udisksctl.") }
     } else { update(mut app, msg) }
     move cmds
 }

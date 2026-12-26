@@ -8,7 +8,7 @@
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron. Interface in Spanish and English.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -31,6 +31,10 @@ Open **Downloads** in one tab and **Documents** in another. You can browse the f
 **Open** enters a folder or uses the default application. **Open with…** shows the desktop picker. **Edit** uses the default editor for text files. For images and other formats, use **Open with…**.
 
 **Rename** changes the name within the same folder. **Trash** uses GIO and never falls back to permanent deletion. Press **×** to close the panel. While an external dialog is open, the main window waits for your response. If you have another tab in the same folder, press **Reload** there to see the changes.
+
+Inside **Trash**, the context menu adapts to the folder: right-click an item for **Restore** or **Delete permanently**; right-click empty space for **Empty Trash** or **Restore all**. Restoring uses the freedesktop `.trashinfo` metadata to put each item back in its original folder.
+
+The interface is bilingual: it follows the system locale, using Spanish when `LC_ALL`, `LC_MESSAGES` or `LANG` starts with `es`, and English otherwise. Desktop dialogs follow the same rule.
 
 ## Quick start
 
@@ -107,7 +111,7 @@ To disable the integration, remove the `[templates.vein_files]` section, rename 
 | Network | `$XDG_RUNTIME_DIR/gvfs` |
 | Trash | `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files` |
 
-USB drives are mounted automatically when Vein Files starts. If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers or restore items from Trash. If a location is unavailable, the previous view is kept.
+USB drives are mounted automatically when Vein Files starts. If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers. If a location is unavailable, the previous view is kept.
 
 Folder reading is synchronous. Directories with many entries may take a while to respond.
 

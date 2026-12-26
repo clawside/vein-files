@@ -46,15 +46,24 @@ fn folder(home: str, dirs: str, key: str, es: str, en: str) -> str needs { std.s
     std.path.join(home, es)
 }
 
+fn txt(english: bool, es: str, en: str) -> str {
+    if english { en.clone() } else { es.clone() }
+}
+
 fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
     s.home = home.clone()
     s.media = media.clone()
+    s.trash = std.path.join(data, "Trash/files")
     let dirs = std.sys.Fs.read_text(std.path.join(config, "user-dirs.dirs")) ?? ""
     s.places = [home.clone(), "/", folder(home, dirs, "DOCUMENTS", "Documentos", "Documents"),
         folder(home, dirs, "MUSIC", "Música", "Music"), folder(home, dirs, "PICTURES", "Imágenes", "Pictures"),
         folder(home, dirs, "VIDEOS", "Vídeos", "Videos"), folder(home, dirs, "DOWNLOAD", "Descargas", "Downloads"),
-        net.clone(), std.path.join(data, "Trash/files")]
-    s.labels = ["Inicio", "Equipo", "Documentos", "Música", "Imágenes", "Videos", "Descargas", "Red", "Papelera"]
+        net.clone(), s.trash.clone()]
+    if s.english {
+        s.labels = ["Home", "Computer", "Documents", "Music", "Pictures", "Videos", "Downloads", "Network", "Trash"]
+    } else {
+        s.labels = ["Inicio", "Equipo", "Documentos", "Música", "Imágenes", "Videos", "Descargas", "Red", "Papelera"]
+    }
     load(mut s, home, false)
 }
 
@@ -79,7 +88,7 @@ fn refresh_usb(mut s: State) needs { std.sys.Fs } {
     }
     for name in usb_dirs(s.media) {
         next_places.push(std.path.join(s.media, name.clone()))
-        next_labels.push("Unidad de USB · ${name}")
+        next_labels.push(if s.english { "USB drive · ${name}" } else { "Unidad de USB · ${name}" })
     }
     for j in (n - 2u64)..n {
         next_places.push(s.places[j].clone())

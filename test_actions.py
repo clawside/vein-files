@@ -3,6 +3,7 @@ import tempfile
 import os
 from pathlib import Path
 from unittest.mock import MagicMock
+import urllib.parse
 from unittest import TestCase, main
 
 sandbox = tempfile.TemporaryDirectory()
@@ -84,6 +85,73 @@ class Actions(TestCase):
         self.assertEqual(res["mounted"], ["/run/media/user/USB"])
         self.assertEqual(res["errors"], [])
         self.assertEqual(calls, [["udisksctl", "mount", "-b", "/dev/sda1", "--no-user-interaction"]])
+
+
+    def _trash_case(self, name):
+        base = root / name / "Trash"
+        files = base / "files"
+        info = base / "info"
+        files.mkdir(parents=True, exist_ok=True)
+        info.mkdir(parents=True, exist_ok=True)
+        return files, info
+
+    def _trash_info(self, info, name, original):
+        (info / (name + ".trashinfo")).write_text(
+            "[Trash Info]\nPath=" + urllib.parse.quote(str(original)) + "\nDeletionDate=2026-01-01T00:00:00\n")
+
+    def test_restore_moves_item_and_removes_info(self):
+        ui.Gtk = MagicMock()
+        files, info = self._trash_case("restore")
+        item = files / "archivo con espacios.txt"
+        item.write_text("contenido")
+        original = root / "restored" / "archivo con espacios.txt"
+        self._trash_info(info, item.name, original)
+        self.assertTrue(ui.perform("restore", str(item)))
+        self.assertEqual(original.read_text(), "contenido")
+        self.assertFalse(item.exists())
+        self.assertFalse((info / (item.name + ".trashinfo")).exists())
+
+    def test_delete_permanently_confirms_and_removes_item(self):
+        ui.Gtk = MagicMock()
+        dialog = ui.Gtk.MessageDialog.return_value
+        files, info = self._trash_case("delete")
+        item = files / "borrar.txt"
+        item.write_text("x")
+        self._trash_info(info, item.name, root / "orig" / "borrar.txt")
+        dialog.run.return_value = ui.Gtk.ResponseType.CANCEL
+        self.assertFalse(ui.perform("delete", str(item)))
+        self.assertTrue(item.exists())
+        dialog.run.return_value = ui.Gtk.ResponseType.OK
+        self.assertTrue(ui.perform("delete", str(item)))
+        self.assertFalse(item.exists())
+        self.assertFalse((info / (item.name + ".trashinfo")).exists())
+
+    def test_empty_trash_and_restore_all(self):
+        ui.Gtk = MagicMock()
+        dialog = ui.Gtk.MessageDialog.return_value
+        files, info = self._trash_case("empty")
+        for index in range(2):
+            item = files / ("f%d.txt" % index)
+            item.write_text(str(index))
+            self._trash_info(info, item.name, root / "back" / "empty" / item.name)
+        dialog.run.return_value = ui.Gtk.ResponseType.CANCEL
+        self.assertFalse(ui.perform("empty-trash", str(files)))
+        self.assertEqual(len(list(files.iterdir())), 2)
+        dialog.run.return_value = ui.Gtk.ResponseType.OK
+        self.assertTrue(ui.perform("empty-trash", str(files)))
+        self.assertEqual(list(files.iterdir()), [])
+        self.assertEqual(list(info.iterdir()), [])
+
+        files2, info2 = self._trash_case("restoreall")
+        for index in range(2):
+            item = files2 / ("g%d.txt" % index)
+            item.write_text(str(index))
+            self._trash_info(info2, item.name, root / "back2" / item.name)
+        dialog.run.return_value = ui.Gtk.ResponseType.OK
+        self.assertTrue(ui.perform("restore-all", str(files2)))
+        self.assertEqual(list(files2.iterdir()), [])
+        for index in range(2):
+            self.assertEqual((root / "back2" / ("g%d.txt" % index)).read_text(), str(index))
 
 
 

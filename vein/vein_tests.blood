@@ -101,6 +101,45 @@ test "vein matugen refresh and fallback" {
         assert app.pal.bg == 0x0C0C0D
     }
 }
+
+test "vein english labels and USB drive names" {
+    provide { std.sys.MemFs } {
+        let s = State { english: true }
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        assert s.labels[0] == "Home" && s.labels[1] == "Computer"
+        assert s.labels[7] == "Network" && s.labels[8] == "Trash"
+        assert s.trash == "/data/Trash/files"
+        std.sys.Fs.create_dir("/media")?
+        std.sys.Fs.create_dir("/media/Backup")?
+        refresh_usb(mut s)
+        assert s.places[7] == "/media/Backup"
+        assert s.labels[7] == "USB drive · Backup"
+        assert s.labels[8] == "Network" && s.labels[9] == "Trash"
+    }
+}
+
+test "vein trash blank menu and render" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        std.sys.Fs.create_dir("/data")?
+        std.sys.Fs.create_dir("/data/Trash")?
+        std.sys.Fs.create_dir("/data/Trash/files")?
+        load(mut s, "/data/Trash/files", false)
+        assert s.path == s.trash
+        apply(mut s, .BlankMenu(12, 34))
+        assert s.menu && s.blank_menu && s.mx == 12.0 && s.my == 34.0
+        let app = App {}
+        app.tabs.push(move s)
+        let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+        let w = ui.Scene.open<Msg>(512u64, 990.0, 720.0)
+        let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        assert !(kind is ui.engine.FrameKind.Idle)
+        load(mut app.tabs[0], "/data/Trash/files", false)
+        assert !app.tabs[0].menu && !app.tabs[0].blank_menu
+    }
+}
+
 test "vein sidebar lists each USB drive separately" {
     provide { std.sys.MemFs } {
         let s = State {}
