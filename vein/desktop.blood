@@ -1,16 +1,16 @@
 namespace vein
 
 @derive(Copy) struct Palette {
-    bg: u32 = 0x14171D
-    panel: u32 = 0x1D222B
-    fg: u32 = 0xE7ECF4
-    muted: u32 = 0xB4BFCD
-    accent: u32 = 0x91C2FF
-    active: u32 = 0x28486C
-    selected: u32 = 0xE4F0FF
-    edge: u32 = 0x424C5B
-    hover: u32 = 0x303944
-    on_accent: u32 = 0x102D4C
+    bg: u32 = 0x111214
+    panel: u32 = 0x181A1D
+    fg: u32 = 0xF5F5F7
+    muted: u32 = 0xA1A1AA
+    accent: u32 = 0xDC1F3A
+    active: u32 = 0x35171D
+    selected: u32 = 0xFFFFFF
+    edge: u32 = 0x2A2C31
+    hover: u32 = 0x25272C
+    on_accent: u32 = 0xFFFFFF
 }
 
 fn palette(text: str) -> Palette {
