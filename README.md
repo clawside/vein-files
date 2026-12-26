@@ -5,7 +5,7 @@
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![VERSION](https://img.shields.io/badge/VERSION-0.4.0-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
-![PLATFORM](https://img.shields.io/badge/PLATFORM-FEDORA%20%7C%20WAYLAND-DC1F3A?style=flat-square&labelColor=1b1d21)
+![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
 **A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction and loop mounts — native, local, no Electron.
@@ -34,7 +34,15 @@ Open **Downloads** in one tab and **Documents** in another. You can browse the f
 
 ## Quick start
 
-Version 0.4.0 is built from source. To try it on Fedora with Wayland, install the dependencies first.
+Prebuilt **testing** binaries for Linux are available on the [Releases page](https://github.com/clawside/vein-files/releases/tag/v0.4.0):
+
+| Package | Install / run |
+| --- | --- |
+| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.4.0-1.fc44.x86_64.rpm` |
+| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.4.0-1_amd64.deb` |
+| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.4.0-x86_64.AppImage && ./vein-files-0.4.0-x86_64.AppImage` |
+
+These are early testing builds. To compile from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
