@@ -103,6 +103,12 @@ fn mount_display(name: str) -> str {
             return "afp://${host}/"
         }
     }
+    if name.starts_with("mtp:") || name.starts_with("gphoto2:") || name.starts_with("afc:") {
+        let scheme = if name.starts_with("mtp:") { "mtp" } else if name.starts_with("gphoto2:") { "gphoto2" } else { "afc" }
+        let rest = if scheme == "mtp" { std.text.strip_prefix(name, "mtp:") ?? "" } else if scheme == "gphoto2" { std.text.strip_prefix(name, "gphoto2:") ?? "" } else { std.text.strip_prefix(name, "afc:") ?? "" }
+        let host = kv_value(rest, "host")
+        if host != "" { return "${scheme}://${host}/" }
+    }
     if name.starts_with("davs:") || name.starts_with("dav:") {
         let secure = name.starts_with("davs:")
         let kv = if secure { std.text.strip_prefix(name, "davs:") ?? "" } else { std.text.strip_prefix(name, "dav:") ?? "" }
@@ -198,9 +204,44 @@ fn usb_dirs(media: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
+fn phone_dirs(net: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if net == "" { return out }
+    let entries = try { std.sys.Fs.list(net)? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if e.kind == .Dir && (e.name.starts_with("mtp:") || e.name.starts_with("gphoto2:") || e.name.starts_with("afc:") || e.name.starts_with("libmtp:")) {
+            out.push(e.name.clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+fn phone_label(name: str, english: bool) -> str {
+    if name.starts_with("mtp:") || name.starts_with("libmtp:") {
+        return if english { "Phone · Android" } else { "Teléfono · Android" }
+    }
+    if name.starts_with("afc:") || name.starts_with("gphoto2:") {
+        return if english { "Phone · iPhone" } else { "Teléfono · iPhone" }
+    }
+    name.clone()
+}
+
+fn network_mounted(net: str) -> bool needs { std.sys.Fs } {
+    if net == "" { return false }
+    let entries = try { std.sys.Fs.list(net)? } catch { std.sys.IoError { .. } => return false }
+    for e in entries {
+        if e.kind == .Dir && (e.name.starts_with("smb-share:") || e.name.starts_with("sftp:") || e.name.starts_with("ftp:") || e.name.starts_with("dav:") || e.name.starts_with("davs:") || e.name.starts_with("afp:") || e.name.starts_with("nfs:") || e.name.starts_with("network:")) {
+            return true
+        }
+    }
+    false
+}
+
 fn refresh_usb(mut s: State) needs { std.sys.Fs } {
     if s.media == "" || s.places.len() < 9u64 || s.labels.len() < 9u64 { return }
     let n = s.places.len()
+    let net_root = gvfs_root(s)
     let next_places: Vec<str> = []
     let next_labels: Vec<str> = []
     for j in 0..7u64 {
@@ -210,6 +251,10 @@ fn refresh_usb(mut s: State) needs { std.sys.Fs } {
     for name in usb_dirs(s.media) {
         next_places.push(std.path.join(s.media, name.clone()))
         next_labels.push(if s.english { "USB drive · ${name}" } else { "Unidad de USB · ${name}" })
+    }
+    for name in phone_dirs(net_root.clone()) {
+        next_places.push(std.path.join(net_root.clone(), name.clone()))
+        next_labels.push(phone_label(name, s.english))
     }
     for j in (n - 2u64)..n {
         next_places.push(s.places[j].clone())

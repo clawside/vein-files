@@ -129,7 +129,16 @@ discover=no
 
 Environment variables `VEIN_NET_HOSTS` (comma-separated hosts), `VEIN_NET_URIS` (comma-separated URIs, optional `|label`) and `VEIN_NET_DISCOVER=1` override the configuration. Installed GVfs backends determine the available protocols: `gvfs-smb` for SMB/Samba, built-in SFTP/FTP/WebDAV/AFP, and `gvfs-nfs` for NFS.
 
-USB drives are mounted automatically when Vein Files starts. If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers. If a location is unavailable, the previous view is kept.
+USB drives are mounted automatically when Vein Files starts. The sidebar refreshes every second: unplugging a USB drive, phone (Android MTP or iPhone) or network share updates the places list immediately, and the current tab leaves a vanished device instead of staying in a dead folder.
+
+### Preview pane
+
+Selecting an image or text file opens a preview pane on the right:
+
+- **Images are previewed natively** (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) — decoded and scaled by Blood's own image package, with no external viewer or Python dependency. Dimensions are shown under the preview.
+- **Text files** (`.txt`, `.md`, `.log`, `.csv`, `.json`, `.toml`, `.yaml`, `.ini`, `.conf`, `.xml`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`, `.c`, `.h`, `.cpp`, `.rs`, `.blood`, `.sql`, `Makefile`, `README`, `LICENSE`) are shown as scrollable, wrapped text with a line count.
+- Unsaved/unsupported or unreadable files show an inline error instead of breaking the preview.
+ If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers. If a location is unavailable, the previous view is kept.
 
 Folder reading is synchronous. Directories with many entries may take a while to respond.
 

@@ -92,6 +92,7 @@ fn apply_net_lines(mut s: State, out: str) {
 }
 
 fn refresh_net(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    s.net_up = network_mounted(gvfs_root(s))
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
     let base = std.path.parent(exe) ?? ""
     if base == "" {

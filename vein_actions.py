@@ -12,6 +12,18 @@ import time
 import urllib.parse
 from gi.repository import Gio, GLib
 
+Gtk = None
+
+
+def _gtk():
+    global Gtk
+    if Gtk is None:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk as _Gtk
+        Gtk = _Gtk
+    return Gtk
+
 ARCHIVE_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2")
 TAR_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".tar")
 ISO_EXTS = (".iso", ".img")
@@ -320,7 +332,7 @@ def _avahi_services():
 def _network_mounts():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
     gvfs = os.path.join(runtime, "gvfs")
-    prefixes = ("smb-share:", "sftp:", "ftp:", "dav:", "afp:", "nfs:", "network:")
+    prefixes = ("smb-share:", "sftp:", "ftp:", "dav:", "davs:", "afp:", "nfs:", "network:")
     try:
         names = os.listdir(gvfs)
     except OSError:
@@ -367,6 +379,7 @@ def net_entries():
 
 
 def _ask_network_login(message, default_user, default_domain):
+    _gtk()
     dlg = Gtk.Dialog(title=t("Credenciales de red", "Network credentials"))
     dlg.add_button(t("Cancelar", "Cancel"), Gtk.ResponseType.CANCEL)
     dlg.add_button(t("Conectar", "Connect"), Gtk.ResponseType.OK)
@@ -408,6 +421,13 @@ def mount_network_uri(uri, username="", password=None, domain=""):
     supplied = {"user": username, "password": password, "domain": domain, "cancelled": False}
 
     def ask_password(op_, message, default_user, default_domain, flags):
+        if supplied["user"] != "" and supplied["password"] is not None:
+            op_.set_username(supplied["user"])
+            op_.set_password(supplied["password"])
+            if supplied["domain"]:
+                op_.set_domain(supplied["domain"])
+            op_.reply(Gio.MountOperationResult.HANDLED)
+            return
         login = _ask_network_login(message, supplied["user"] or default_user, supplied["domain"] or default_domain)
         if login is None:
             supplied["cancelled"] = True
@@ -463,6 +483,7 @@ def mount_network_uri(uri, username="", password=None, domain=""):
 
 
 def network_dialog():
+    _gtk()
     dlg = Gtk.Dialog(title=t("Conectar a la red · Vein Files", "Connect to network · Vein Files"))
     dlg.add_button(t("Cancelar", "Cancel"), Gtk.ResponseType.CANCEL)
     dlg.add_button(t("Conectar", "Connect"), Gtk.ResponseType.OK)
@@ -519,6 +540,7 @@ def network_action(uri):
     return mount_network_uri(uri)
 
 def notify(text, detail=""):
+    _gtk()
     dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=text)
     if detail:
         dlg.format_secondary_text(detail)
@@ -527,6 +549,7 @@ def notify(text, detail=""):
 
 
 def confirm(title, detail, action_label):
+    _gtk()
     dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION, text=title)
     if detail:
         dlg.format_secondary_text(detail)
@@ -769,6 +792,7 @@ def restore_all(path):
 
 
 def perform(op, path):
+    _gtk()
     if op == "network":
         return network_action(path)
     if not os.path.isabs(path) or not os.path.basename(path) or not os.path.lexists(path):

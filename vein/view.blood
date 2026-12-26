@@ -57,12 +57,36 @@ fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: 
     v.on_input(|move e| context(i, move e))
 }
 
+fn preview_pane(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
+    let panel = v.style(ui.Style { bg: .Some(ink(p.panel)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 2.0, pad: ui.Insets.all(12.0) })
+    v.col("preview", ui.Box { w: .Fixed(260.0), h: .Fill, style: panel, gap: 8.0 }) { mut v =>
+        v.text_box("pv_head", txt(s.english, "VISTA PREVIA", "PREVIEW"), .Fill, .Hug, muted)
+        if s.pv_name != "" { v.text_box("pv_name", s.pv_name, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) })) }
+        if s.pv_kind == "image" && s.pv_image != 0u32 {
+            v.col("pv_img_wrap", ui.Box { w: .Fill, h: .Fixed(310.0), align: .Center, justify: .Center }) { mut v =>
+                v.image("pv_img", ui.Size { w: s.pv_dw, h: s.pv_dh }, ui.ImageId { raw: s.pv_image })
+            }
+            if s.pv_info != "" { v.text_box("pv_info", s.pv_info, .Fill, .Hug, muted) }
+        } else if s.pv_kind == "text" {
+            v.text_box("pv_info", s.pv_info, .Fill, .Hug, muted)
+            v.scroll("pv_scroll", ui.Box.fill()) { mut v =>
+                v.text_box("pv_text", s.pv_text, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) }))
+            }
+        } else if s.pv_kind == "error" {
+            v.text_box("pv_err", s.pv_err, .Fill, .Hug, muted)
+        }
+    }
+}
+
 fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
 
     let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
     let btn = v.style(ui.Style { radius: 2.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), border: .Some(ink(p.edge)), border_w: 1.0, pad: ui.Insets.all(7.0), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     let wide = v.width() >= 730.0
-    let usable = v.width() - if wide { 268.0 } else { 48.0 }
+    let show_pv = s.pv_kind != "" && wide && v.width() >= 840.0
+    let pv_w = if show_pv { 260.0 } else { 0.0 }
+    let usable = v.width() - if wide { 268.0 } else { 48.0 } - pv_w
     let cols = columns(usable, s.list)
     let cell = usable / cols.to_f32()
     let n = s.rows.len()
@@ -127,20 +151,23 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
             if s.error { v.text("error", txt(s.english, "Ubicación no disponible. Revisa el montaje o los permisos.", "Location unavailable. Check the mount or permissions."), muted) }
             if n == 0 && !s.error { v.text("empty", txt(s.english, "Sin elementos visibles", "No visible items"), muted) }
             let at_trash = s.trash != "" && s.path == s.trash
-            v.col("files_wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
-                    v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
-                        let count = (n + cols - 1) / cols
-                        for r in 0..count {
-                            v.row("line${r}", ui.Box {}) { mut v =>
-                                for c in 0..cols {
-                                    let i = r * cols + c
-                                    if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
+            v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                v.col("files_wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
+                        v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
+                            let count = (n + cols - 1) / cols
+                            for r in 0..count {
+                                v.row("line${r}", ui.Box {}) { mut v =>
+                                    for c in 0..cols {
+                                        let i = r * cols + c
+                                        if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                if show_pv { preview_pane(mut v, s, p) }
             }
             v.on_input(|move e| blank_context(at_trash, move e))
             let status = if s.picked.len() > 1u64 {

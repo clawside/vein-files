@@ -130,6 +130,35 @@ test "vein network paths use human readable URIs" {
     }
 }
 
+
+test "vein devices and phones refresh live from media and gvfs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/run")?
+        std.sys.Fs.create_dir("/run/media")?
+        std.sys.Fs.create_dir("/run/media/u")?
+        std.sys.Fs.create_dir("/run/media/u/USB-FAT")?
+        std.sys.Fs.create_dir("/gvfs")?
+        std.sys.Fs.create_dir("/gvfs/mtp:host=Pixel")?
+        std.sys.Fs.create_dir("/gvfs/smb-share:server=desk,share=datos")?
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/run/media/u", "/gvfs")
+        refresh_usb(mut s)
+        assert s.places.len() == 11u64
+        assert s.labels[7] == "Unidad de USB · USB-FAT"
+        assert s.labels[8] == "Teléfono · Android"
+        assert s.places[9] == "/gvfs"
+        assert network_mounted("/gvfs")
+        assert mount_display("mtp:host=Pixel") == "mtp://Pixel/"
+        std.sys.Fs.remove_tree("/run/media/u/USB-FAT")?
+        std.sys.Fs.remove_tree("/gvfs/mtp:host=Pixel")?
+        refresh_usb(mut s)
+        assert s.places.len() == 9u64
+        for label in s.labels { assert label != "Unidad de USB · USB-FAT" && label != "Teléfono · Android" }
+        std.sys.Fs.remove_tree("/gvfs/smb-share:server=desk,share=datos")?
+        assert !network_mounted("/gvfs")
+    }
+}
+
 test "vein network entries parse and localize" {
     let s = State {}
     apply_net_lines(mut s, "smb://DESK/datos\tDESK · datos (SMB)\nsftp://claw@server/\tserver (SFTP)\n")
