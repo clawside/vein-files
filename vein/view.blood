@@ -12,119 +12,205 @@ fn mount_name(name: str) -> bool {
 }
 
 fn columns(w: f32, list: bool) -> u64 {
-    if list || w < 224.0 { return 1 }
-    (w / 112.0).to_u64()
+    if list || w < 210.0 { return 1 }
+    let n = (w / 104.0).to_u64()
+    if n < 1u64 { 1 } else { n }
+}
+
+fn format_label(name: str) -> str {
+    let parts = std.text.split(name, ".")
+    if parts.len() >= 2u64 {
+        let ext = std.text.upper(parts[parts.len() - 1u64].clone())
+        if ext != "" { return ext }
+    }
+    "—"
+}
+
+fn fit_dims(w: f32, h: f32, mw: f32, mh: f32) -> (f32, f32) {
+    if w <= 0.0 || h <= 0.0 { return (0.0, 0.0) }
+    let sc = std.num.min<f32>(mw / w, mh / h)
+    (w * sc, h * sc)
 }
 
 fn glyph(mut v: ui.View<Msg>, e: std.sys.DirEntry, p: Palette) {
     if e.kind == .Dir {
-        let back = v.style(ui.Style { bg: .Some(ink(p.edge)), radius: 1.0 })
-        let front = v.style(ui.Style { bg: .Some(ink(p.muted)), radius: 2.0 })
-        v.col("folder", ui.Box { w: .Fixed(58.0), h: .Fixed(45.0) }) { mut v =>
-            v.rect("tab", ui.Box { w: .Fixed(25.0), h: .Fixed(7.0), style: back })
-            v.col("base", ui.Box { h: .Fixed(38.0), style: back, justify: .End }) { mut v =>
-                v.rect("cover", ui.Box { h: .Fixed(33.0), style: front })
+        let back = v.style(ui.Style { bg: .Some(ink(p.edge)), radius: 3.0 })
+        let front = v.style(ui.Style { bg: .Some(ink(p.muted)), radius: 3.0, opacity: 0.9 })
+        v.col("folder", ui.Box { w: .Fixed(66.0), h: .Fixed(52.0) }) { mut v =>
+            v.rect("tab", ui.Box { w: .Fixed(28.0), h: .Fixed(8.0), style: back })
+            v.col("base", ui.Box { h: .Fixed(43.0), style: back, justify: .End }) { mut v =>
+                v.rect("cover", ui.Box { h: .Fixed(37.0), style: front })
             }
         }
     } else {
-        let paper = v.style(ui.Style { bg: .Some(ink(p.muted)), radius: 2.0 })
-        let line = v.style(ui.Style { bg: .Some(ink(p.edge)), radius: 0.0 })
-        v.col("file", ui.Box { w: .Fixed(35.0), h: .Fixed(45.0), gap: 4.0, pad: ui.Insets.all(7.0), style: paper, justify: .Center }) { mut v =>
-            for j in 0..3u64 { v.rect("bar${j}", ui.Box { h: .Fixed(3.0), style: line }) }
+        let paper = v.style(ui.Style { bg: .Some(ink(p.edge)), radius: 3.0 })
+        let line = v.style(ui.Style { bg: .Some(ink(p.muted)), radius: 1.0, opacity: 0.72 })
+        v.col("file", ui.Box { w: .Fixed(40.0), h: .Fixed(52.0), gap: 4.0, pad: ui.Insets.all(9.0), style: paper, justify: .Center }) { mut v =>
+            for j in 0..3u64 { v.rect("bar${j}", ui.Box { h: .Fixed(2.5), style: line }) }
         }
     }
 }
 
-fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool, shown: str) {
-    let bg = if selected { ink(p.active) } else { ui.Color.clear() }
-    let st = v.style(ui.Style { radius: 2.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)),
-        border: .Some(if selected { ink(p.accent) } else { ui.Color.clear() }), border_w: 1.0, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
-    let name_style = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
+fn tile_glyph(mut v: ui.View<Msg>, s: State, e: std.sys.DirEntry, p: Palette) {
+    if e.kind != .Dir && image_name(e.name) {
+        match thumb_at(s, e.name) {
+            .Some((id, tw, th)) => {
+                let frame = v.style(ui.Style { bg: .Some(ink(p.bg)), radius: 4.0, border: .Some(ink(p.edge)), border_w: 1.0, clip_children: true, fade_enter: true, animate: true, enter_dy: 3.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                v.col("thumb_frame", ui.Box { w: .Fixed(70.0), h: .Fixed(54.0), style: frame, align: .Center, justify: .Center }) { mut v =>
+                    v.image("thumb_img", ui.Size { w: tw.to_f32(), h: th.to_f32() }, ui.ImageId { raw: id })
+                }
+                return
+            }
+            .None => ()
+        }
+    }
+    glyph(mut v, e, p)
+}
+
+fn tile(mut v: ui.View<Msg>, s: State, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool, shown: str) {
+    let st = v.style(ui.Style { radius: 4.0, bg: .Some(if selected { ink(p.active) } else { ui.Color.clear() }),
+        hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), animate: true, fade_enter: true, enter_dy: 4.0, transition: .Curve(ui.motion.SWIFT.enter) })
+    let vein_st = v.style(ui.Style { bg: .Some(if selected { ink(p.accent) } else { ui.Color.clear() }), radius: 1.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let ncolor = if selected { p.selected } else { p.muted }
     if list {
-        v.row("entry${i}", ui.Box { style: st, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
-            v.describe(0u8, shown)
-            let kind = if e.kind == .Dir { txt(english, "Carpeta", "Folder") } else if e.kind == .Symlink { txt(english, "Enlace", "Link") } else { txt(english, "Archivo", "File") }
-            v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
-            v.text_box("name", shown, .Fill, .Hug, name_style)
+        let nlist = v.style(ui.Style { color: .Some(ink(ncolor)), hover_color: .Some(ink(p.fg)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+        v.row("entry${i}", ui.Box { w: .Fill, h: .Hug, style: st, align: .Center }) { mut v =>
+            v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(22.0), style: vein_st })
+            v.row("inner${i}", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
+                v.describe(0u8, shown)
+                v.col("licon${i}", ui.Box { w: .Fixed(34.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                    if e.kind != .Dir && image_name(e.name) {
+                        match thumb_at(s, e.name) {
+                            .Some((id, tw, th)) => {
+                                let (fw, fh) = fit_dims(tw.to_f32(), th.to_f32(), 30.0, 22.0)
+                                v.image("thumb_img", ui.Size { w: fw, h: fh }, ui.ImageId { raw: id })
+                            }
+                            .None => symbol(mut v, 4, ink(p.muted))
+                        }
+                    } else if e.kind == .Dir {
+                        symbol(mut v, 15, ink(p.muted))
+                    } else if text_name(e.name) {
+                        symbol(mut v, 2, ink(p.muted))
+                    } else {
+                        symbol(mut v, 2, ink(p.muted))
+                    }
+                }
+                let kind = if e.kind == .Dir { txt(english, "Carpeta", "Folder") } else if e.kind == .Symlink { txt(english, "Enlace", "Link") } else if image_name(e.name) { txt(english, "Imagen", "Image") } else if text_name(e.name) { txt(english, "Texto", "Text") } else { txt(english, "Archivo", "File") }
+                v.text_box("kind", kind, .Fixed(64.0), .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(10.5, ui.FACE_MONO) }))
+                v.text_box("name", shown, .Fill, .Hug, nlist)
+            }
         }
     } else {
-        v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
-            v.describe(0u8, shown)
-            glyph(mut v, e, p)
-            v.text_box("name", shown, .Fill, .Hug, name_style)
+        let ngrid = v.style(ui.Style { color: .Some(ink(ncolor)), hover_color: .Some(ink(p.fg)), text_align: .Some(.Center), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+        v.row("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, align: .Center }) { mut v =>
+            v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(34.0), style: vein_st })
+            v.col("body${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 10.0) }) { mut v =>
+                v.describe(0u8, shown)
+                tile_glyph(mut v, s, e, p)
+                v.text_box("name", shown, .Fill, .Hug, ngrid)
+            }
         }
     }
     v.on_input(|move e| context(i, move e))
 }
 
 fn preview_pane(mut v: ui.View<Msg>, s: State, p: Palette) {
-    let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
-    let panel = v.style(ui.Style { bg: .Some(ink(p.panel)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 2.0, pad: ui.Insets.all(12.0) })
-    v.col("preview", ui.Box { w: .Fixed(260.0), h: .Fill, style: panel, gap: 8.0 }) { mut v =>
-        v.text_box("pv_head", txt(s.english, "VISTA PREVIA", "PREVIEW"), .Fill, .Hug, muted)
-        if s.pv_name != "" { v.text_box("pv_name", s.pv_name, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) })) }
+    let label_st = v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) })
+    let title_st = v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let row_lbl = v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let row_val = v.style(ui.Style { color: .Some(ink(p.muted)), text_align: .Some(.Right), font: ui.Font.sized(10.5, ui.FACE_MONO) })
+    let rule = v.style(ui.Style { bg: .Some(ink(p.edge)) })
+    let panel = v.style(ui.Style { bg: .Some(ink(p.panel)), pad: ui.Insets.all(20.0), fade_enter: true, enter_dy: 8.0, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
+    v.col("preview", ui.Box { w: .Fixed(284.0), h: .Fill, style: panel, gap: 12.0 }) { mut v =>
+        v.text_box("pv_head", txt(s.english, "Vista previa", "Preview"), .Fill, .Hug, label_st)
+        if s.pv_name != "" { v.text_box("pv_name", s.pv_name, .Fill, .Hug, title_st) }
         if s.pv_kind == "image" && s.pv_image != 0u32 {
-            v.col("pv_img_wrap", ui.Box { w: .Fill, h: .Fixed(310.0), align: .Center, justify: .Center }) { mut v =>
+            let frame = v.style(ui.Style { bg: .Some(ink(p.bg)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 4.0, clip_children: true, fade_enter: true, animate: true, enter_dy: 6.0, transition: .Curve(ui.motion.SETTLE.enter) })
+            v.col("pv_frame:${s.pv_src}", ui.Box { w: .Fill, h: .Hug, style: frame, align: .Center, justify: .Center }) { mut v =>
                 v.image("pv_img", ui.Size { w: s.pv_dw, h: s.pv_dh }, ui.ImageId { raw: s.pv_image })
             }
-            if s.pv_info != "" { v.text_box("pv_info", s.pv_info, .Fill, .Hug, muted) }
         } else if s.pv_kind == "text" {
-            v.text_box("pv_info", s.pv_info, .Fill, .Hug, muted)
-            v.scroll("pv_scroll", ui.Box.fill()) { mut v =>
-                v.text_box("pv_text", s.pv_text, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) }))
+            v.scroll("pv_scroll:${s.pv_src}", ui.Box.fill()) { mut v =>
+                let tw_st = v.style(ui.Style { fade_enter: true, animate: true, enter_dy: 4.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                v.col("pv_textw:${s.pv_src}", ui.Box { w: .Fill, gap: 0.0, style: tw_st }) { mut v =>
+                    v.text_box("pv_text", s.pv_text, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+                }
             }
         } else if s.pv_kind == "error" {
-            v.text_box("pv_err", s.pv_err, .Fill, .Hug, muted)
+            v.text_box("pv_err", s.pv_err, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
+        }
+        v.rect("pv_rule", ui.Box { h: .Fixed(1.0), style: rule })
+        v.row("pv_row_format", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            v.text_box("pv_k", txt(s.english, "Formato", "Format"), .Fill, .Hug, row_lbl)
+            v.text_box("pv_v", if s.pv_name != "" { format_label(s.pv_name) } else { "—" }, .Hug, .Hug, row_val)
+        }
+        if s.pv_info != "" {
+            let info_label = if s.pv_kind == "image" { txt(s.english, "Dimensiones", "Dimensions") } else { txt(s.english, "Líneas", "Lines") }
+            v.row("pv_row_info", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                v.text_box("pv_k", info_label, .Fill, .Hug, row_lbl)
+                v.text_box("pv_v", s.pv_info, .Hug, .Hug, row_val)
+            }
         }
     }
 }
 
 fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
-
     let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
-    let btn = v.style(ui.Style { radius: 2.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), border: .Some(ink(p.edge)), border_w: 1.0, pad: ui.Insets.all(7.0), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let ghost = v.style(ui.Style { radius: 4.0, color: .Some(ink(p.muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), hover_color: .Some(ink(p.fg)), pressed_bg: .Some(ink(p.active)), pad: ui.Insets.xy(10.0, 7.0), animate: true, transition: .Curve(ui.motion.SWIFT.enter), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let path_st = v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
+    let rail = v.style(ui.Style { bg: .Some(ink(p.panel)), pad: ui.Insets.xy(12.0, 16.0) })
+    let rule = v.style(ui.Style { bg: .Some(ink(p.edge)) })
     let wide = v.width() >= 730.0
     let show_pv = s.pv_kind != "" && wide && v.width() >= 840.0
-    let pv_w = if show_pv { 260.0 } else { 0.0 }
-    let usable = v.width() - if wide { 268.0 } else { 48.0 } - pv_w
+    let side_w: f32 = if wide { 232.0 } else { 0.0 }
+    let pv_w: f32 = if show_pv { 284.0 } else { 0.0 }
+    let usable = v.width() - (if wide { side_w + 1.0 } else { 0.0 }) - (if show_pv { pv_w + 1.0 } else { 0.0 }) - 40.0
+    let gl: f32 = if wide { 8.0 } else { 6.0 }
     let cols = columns(usable, s.list)
-    let cell = usable / cols.to_f32()
+    let cell = if cols > 1u64 { (usable - gl * (cols - 1u64).to_f32()) / cols.to_f32() } else { usable }
     let n = s.rows.len()
     let total = s.total
+    let at_trash = s.trash != "" && s.path == s.trash
     v.row("panel", ui.Box.fill()) { mut v =>
         if wide {
-            let rail = v.style(ui.Style { bg: .Some(ink(p.panel)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 0.0, pad: ui.Insets.all(12.0) })
-            v.scroll("sidebar", ui.Box { w: .Fixed(220.0), h: .Fill, style: rail }) { mut v =>
-                v.col("places", ui.Box { gap: 5.0 }) { mut v =>
-                    v.text_box("section", txt(s.english, "LUGARES", "PLACES"), .Fill, .Fixed(32.0), muted)
+            v.scroll("sidebar", ui.Box { w: .Fixed(side_w), h: .Fill, style: rail }) { mut v =>
+                v.col("places", ui.Box { gap: 2.0 }) { mut v =>
+                    v.col("sec_wrap", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        v.text_box("section", txt(s.english, "Lugares", "Places"), .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) }))
+                    }
                     for j in 0..s.places.len() {
                         if j == 2 || j == 7 || j == s.places.len() - 1u64 {
-                            v.col("gap${j}", ui.Box { h: .Fixed(19.0), justify: .Center }) { mut v =>
-                                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
+                            v.col("gap${j}", ui.Box { h: .Fixed(17.0), justify: .Center }) { mut v =>
+                                v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                             }
                         }
                         let current = s.places[j] == s.path
                         let label = if j < s.labels.len() { s.labels[j].clone() } else { s.places[j].clone() }
                         let icon = if j == s.places.len() - 2u64 { 8u64 } else if j == s.places.len() - 1u64 { 9u64 } else if j >= 7u64 { 7u64 } else { j }
-                        let bg = if current { ink(p.active) } else { ui.Color.clear() }
-                        let st = v.style(ui.Style { bg: .Some(bg), radius: 2.0, hover_bg: .Some(ink(p.hover)), border_w: 1.0,
-                            border: .Some(if current { ink(p.accent) } else { ui.Color.clear() }), hover_border: .Some(ink(p.accent)), animate: true, transition: .Curve(ui.motion.SNAP.enter) })
-                        v.row("place${j}", ui.Box { style: st, h: .Hug, pad: ui.Insets.xy(8.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
+                        let st = v.style(ui.Style { bg: .Some(if current { ink(p.active) } else { ui.Color.clear() }), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                        let vein = v.style(ui.Style { bg: .Some(if current { ink(p.accent) } else { ui.Color.clear() }), radius: 1.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                        let lbl_st = v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.muted })), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+                        v.row("place${j}", ui.Box { style: st, h: .Fixed(36.0), align: .Center }) { mut v =>
                             v.on_click(.Place(j))
                             v.describe(0u8, label)
-                            symbol(mut v, icon, ink(p.accent))
-                            v.text_box("label", label, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.fg })) }))
+                            v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: vein })
+                            v.row("pinner${j}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+                                symbol(mut v, icon, ink(if current { p.fg } else { p.muted }))
+                                v.text_box("label", label, .Fill, .Hug, lbl_st)
+                            }
                         }
                         if j == s.places.len() - 2u64 {
                             for k in 0..s.nets.len() {
                                 let nlabel = if k < s.net_labels.len() { s.net_labels[k].clone() } else { s.nets[k].clone() }
-                                let net_style = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 2.0, hover_bg: .Some(ink(p.hover)), border_w: 1.0,
-                                    border: .Some(ui.Color.clear()), hover_border: .Some(ink(p.accent)), animate: true, transition: .Curve(ui.motion.SNAP.enter) })
-                                v.row("net${k}", ui.Box { style: net_style, h: .Hug, pad: ui.Insets.xy(8.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
+                                let net_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                                v.row("net${k}", ui.Box { style: net_st, h: .Fixed(36.0), align: .Center }) { mut v =>
                                     v.on_click(.Net(k))
                                     v.describe(0u8, nlabel)
-                                    symbol(mut v, 8, ink(p.accent))
-                                    v.text_box("label", nlabel, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) }))
+                                    v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+                                    v.row("ninner${k}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+                                        symbol(mut v, 8, ink(p.muted))
+                                        v.text_box("label", nlabel, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) }))
+                                    }
                                 }
                             }
                         }
@@ -134,55 +220,73 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                     }
                 }
             }
+            v.rect("side_rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
         }
-        v.col("main", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            v.row("actions", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("toolbar", ui.Box { h: .Fixed(52.0), pad: ui.Insets.xy(20.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
                 arrow(mut v, "prev", 11, txt(s.english, "Atrás", "Back"), s.back.len() > 0, .Back, p)
                 arrow(mut v, "next", 12, txt(s.english, "Adelante", "Forward"), s.forward.len() > 0, .Forward, p)
-                if !wide { v.button_styled("home", txt(s.english, "Inicio", "Home"), btn, .Place(0)) }
-                v.space()
-                v.button_styled("reload", txt(s.english, "Recargar", "Reload"), btn, .Refresh)
-                v.button_styled("hidden", if s.hidden { txt(s.english, "Ocultar", "Hide") } else { txt(s.english, "Ver ocultos", "Show hidden") }, btn, .Hidden)
-                v.button_styled("layout", if s.list { txt(s.english, "Iconos", "Icons") } else { txt(s.english, "Lista", "List") }, btn, .Layout)
+                if !wide { v.button_styled("home", txt(s.english, "Inicio", "Home"), ghost, .Place(0)) }
+                v.col("path_wrap", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.text_box("path", view_path(s), .Fill, .Hug, path_st)
+                }
+                v.button_styled("reload", txt(s.english, "Recargar", "Reload"), ghost, .Refresh)
+                v.button_styled("hidden", if s.hidden { txt(s.english, "Ocultar", "Hide") } else { txt(s.english, "Ver ocultos", "Show hidden") }, ghost, .Hidden)
+                v.button_styled("layout", if s.list { txt(s.english, "Iconos", "Icons") } else { txt(s.english, "Lista", "List") }, ghost, .Layout)
             }
-            v.text_box("path", view_path(s), .Fill, .Hug, muted)
-            ui.kit.divider_h(mut v, "line", .Dark)
-            if s.notice != "" { v.text("note", s.notice, muted) }
-            if s.error { v.text("error", txt(s.english, "Ubicación no disponible. Revisa el montaje o los permisos.", "Location unavailable. Check the mount or permissions."), muted) }
-            if n == 0 && !s.error { v.text("empty", txt(s.english, "Sin elementos visibles", "No visible items"), muted) }
-            let at_trash = s.trash != "" && s.path == s.trash
-            v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-                v.col("files_wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.scroll("files${ix}:${s.path}:${cols}", ui.Box.fill()) { mut v =>
-                        v.col("rows", ui.Box { gap: 3.0 }) { mut v =>
-                            let count = (n + cols - 1) / cols
-                            for r in 0..count {
-                                v.row("line${r}", ui.Box {}) { mut v =>
-                                    for c in 0..cols {
-                                        let i = r * cols + c
-                                        if i < n { tile(mut v, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
+            v.rect("toolbar_rule", ui.Box { h: .Fixed(1.0), style: rule })
+            if s.notice != "" {
+                let note_st = v.style(ui.Style { fade_enter: true, animate: true, enter_dy: 3.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                v.col("notice_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(20.0, 8.0), style: note_st }) { mut v =>
+                    v.text("note", s.notice, muted)
+                }
+            }
+            if s.error {
+                v.col("error_wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(20.0, 8.0) }) { mut v =>
+                    v.text("error", txt(s.english, "Ubicación no disponible. Revisa el montaje o los permisos.", "Location unavailable. Check the mount or permissions."), muted)
+                }
+            }
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("files_col", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 20.0, top: 14.0, right: 20.0, bottom: 8.0 } }) { mut v =>
+                    if n == 0 && !s.error { v.text("empty", txt(s.english, "Sin elementos visibles", "No visible items"), muted) }
+                    let fwrap_st = v.style(ui.Style { fade_enter: true, animate: true, enter_dy: 4.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                    v.col("files_wrap:${ix}:${s.path}:${cols}:${s.list}", ui.Box { w: .Fill, h: .Fill, style: fwrap_st }) { mut v =>
+                        v.scroll("files${ix}:${s.path}:${cols}:${s.list}", ui.Box.fill()) { mut v =>
+                            v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
+                                let count = (n + cols - 1u64) / cols
+                                for r in 0..count {
+                                    v.row("line${r}", ui.Box { gap: gl }) { mut v =>
+                                        for c in 0..cols {
+                                            let i = r * cols + c
+                                            if i < n { tile(mut v, s, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    v.on_input(|move e| blank_context(at_trash, move e))
                 }
-                if show_pv { preview_pane(mut v, s, p) }
+                if show_pv {
+                    v.rect("pv_rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+                    preview_pane(mut v, s, p)
+                }
             }
-            v.on_input(|move e| blank_context(at_trash, move e))
-            let status = if s.picked.len() > 1u64 {
-                if s.english { "${n} of ${total} items   ·   ${s.picked.len()} selected" } else { "${n} de ${total} elementos   ·   ${s.picked.len()} seleccionados" }
-            } else if s.selected == "" {
-                if s.english { "${n} of ${total} items" } else { "${n} de ${total} elementos" }
-            } else {
-                let sel_disp = entry_display(s, s.selected)
-                if s.english { "${n} of ${total} items   ·   ${sel_disp}" } else { "${n} de ${total} elementos   ·   ${sel_disp}" }
+            v.rect("status_rule", ui.Box { h: .Fixed(1.0), style: rule })
+            v.row("statusbar", ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(20.0, 0.0), align: .Center }) { mut v =>
+                let status = if s.picked.len() > 1u64 {
+                    if s.english { "${n} of ${total} items   ·   ${s.picked.len()} selected" } else { "${n} de ${total} elementos   ·   ${s.picked.len()} seleccionados" }
+                } else if s.selected == "" {
+                    if s.english { "${n} of ${total} items" } else { "${n} de ${total} elementos" }
+                } else {
+                    let sel_disp = entry_display(s, s.selected)
+                    if s.english { "${n} of ${total} items   ·   ${sel_disp}" } else { "${n} de ${total} elementos   ·   ${sel_disp}" }
+                }
+                v.text_box("status", status, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) }))
             }
-            v.text_box("status", status, .Fill, .Hug, muted)
         }
     }
 }
-
 
 fn menu_sep(mut v: ui.View<Msg>, key: str, p: Palette) {
     v.col(key, ui.Box { h: .Fixed(9.0), justify: .Center }) { mut v =>
@@ -191,7 +295,7 @@ fn menu_sep(mut v: ui.View<Msg>, key: str, p: Palette) {
 }
 
 fn menu_item(mut v: ui.View<Msg>, key: str, label: str, msg: Msg, p: Palette) {
-    let st = v.style(ui.Style { radius: 2.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let st = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), hover_color: .Some(ink(p.fg)), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     v.row(key, ui.Box { h: .Fixed(34.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: st }) { mut v =>
         v.on_click(msg)
         v.text(key, label, v.style(ui.Style { color: .Some(ink(p.fg)) }))
@@ -231,13 +335,13 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                     bg: .Some(ink(p.panel))
                     border: .Some(ink(p.edge))
                     border_w: 1.0
-                    radius: 2.0
+                    radius: 6.0
                     pad: ui.Insets.all(6.0)
-                    shadow_blur: 10.0
-                    shadow_dy: 2.0
-                    shadow_alpha: 0.22
+                    shadow_blur: 18.0
+                    shadow_dy: 4.0
+                    shadow_alpha: 0.32
                     fade_enter: true
-                    enter_dy: -4.0
+                    enter_dy: 5.0
                     animate: true
                     transition: .Curve(ui.motion.SETTLE.enter)
                 })
@@ -274,12 +378,12 @@ fn draw(app: App, mut v: ui.View<Msg>) {
     let vh = v.height()
     let lw = vw / zoom
     let root = v.style(ui.Style { bg: .Some(ink(p.bg)), scale: zoom, anchor_x: 0.0, anchor_y: 0.0 })
-    let title = v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
     let ix = app.active
     let n = app.tabs.len()
-    let capacity = if lw < 620.0 { 1u64 } else { ((lw - 300.0) / 158.0).to_u64() }
+    let capacity = if lw < 620.0 { 1u64 } else { ((lw - 300.0) / 154.0).to_u64() }
     let first = if ix >= capacity { ix - capacity + 1 } else { 0u64 }
-    let action = v.style(ui.Style { radius: 2.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let brand_st = v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
+    let tabctl = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, color: .Some(ink(p.muted)), hover_color: .Some(ink(p.fg)), font: ui.Font.sized(14.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(6.0, 4.0), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     v.stack("root_stack", ui.Box { w: .Fixed(lw), h: .Fixed(vh / zoom), style: root }) { mut v =>
     v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { cmd: true }, .SelectAll)
     v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, .ZoomIn)
@@ -287,34 +391,39 @@ fn draw(app: App, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomOut)
     v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomReset)
     v.col("app", ui.Box { h: .Fill }) { mut v =>
-        v.row("tabs", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), align: .Center }) { mut v =>
-            v.col("logo", ui.Box { w: .Fixed(34.0), h: .Fixed(32.0), align: .Center, justify: .Center,
-                style: v.style(ui.Style { radius: 2.0, bg: .Some(ink(p.accent)) }) }) { mut v =>
+        v.row("tabs", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, align: .Center,
+            style: v.style(ui.Style { bg: .Some(ink(p.panel)) }) }) { mut v =>
+            v.col("logo", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center,
+                style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(p.accent)) }) }) { mut v =>
                 symbol(mut v, 10, ink(p.on_accent))
             }
-            if first > 0 { v.button_styled("left", "‹", action, .Switch(first - 1)) }
+            v.text("wordmark", "Vein Files", brand_st)
+            v.rect("brand_rule", ui.Box { w: .Fixed(1.0), h: .Fixed(20.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
+            if first > 0 { v.button_box("left", "‹", .Fixed(26.0), .Fixed(28.0), tabctl, .Switch(first - 1)) }
             for i in first..(first + capacity) {
                 if i < n {
                     let path = app.tabs[i].path.clone()
                     let english = app.tabs[i].english
                     let np = app.tabs[i].places.len()
-                    let root = if np >= 2u64 { app.tabs[i].places[np - 2u64].clone() } else { "" }
-                    let name = tab_title(root, path, english, app.tabs[i].home.clone())
-                    let bg = if ix == i { ink(p.active) } else { ink(p.panel) }
-                    let fg = if ix == i { ink(p.selected) } else { ink(p.fg) }
-                    let st = v.style(ui.Style { bg: .Some(bg), radius: 2.0, border: .Some(if ix == i { ink(p.accent) } else { ink(p.edge) }), border_w: 1.0, clip_children: true, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
-                    let tab = v.style(ui.Style { color: .Some(fg), bg: .Some(bg), hover_bg: .Some(ink(p.hover)), hover_color: .Some(ink(p.fg)), clip_children: true })
-                    v.row("tab${i}", ui.Box { w: .Fixed(150.0), h: .Fixed(34.0), style: st, align: .Center }) { mut v =>
+                    let rootp = if np >= 2u64 { app.tabs[i].places[np - 2u64].clone() } else { "" }
+                    let name = tab_title(rootp, path, english, app.tabs[i].home.clone())
+                    let active = ix == i
+                    let bg = if active { ink(p.bg) } else { ink(p.panel) }
+                    let fg = if active { ink(p.selected) } else { ink(p.muted) }
+                    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(ink(p.hover)), radius: 4.0, clip_children: true, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                    let vein = v.style(ui.Style { bg: .Some(if active { ink(p.accent) } else { ui.Color.clear() }), radius: 1.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                    let tab = v.style(ui.Style { color: .Some(fg), bg: .Some(bg), hover_bg: .Some(ink(p.hover)), hover_color: .Some(ink(p.fg)), clip_children: true, font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                    v.row("tab${i}", ui.Box { w: .Fixed(142.0), h: .Fixed(32.0), style: st, align: .Center }) { mut v =>
+                        v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: vein })
                         v.button_box("switch", name, .Fill, .Fill, tab, .Switch(i))
-                        if n > 1 { v.button_box("close", "×", .Fixed(31.0), .Fill, tab, .CloseTab(i)) }
+                        if n > 1 { v.button_box("close", "×", .Fixed(26.0), .Fill, tab, .CloseTab(i)) }
                     }
                 }
             }
-            if first + capacity < n { v.button_styled("right", "›", action, .Switch(first + capacity)) }
-            v.button_box("add", "+", .Fixed(33.0), .Fixed(32.0), action, .NewTab)
-            v.space()
-            v.text("version", "Vein Files  0.4.0", title)
+            if first + capacity < n { v.button_box("right", "›", .Fixed(26.0), .Fixed(28.0), tabctl, .Switch(first + capacity)) }
+            v.button_box("add", "+", .Fixed(28.0), .Fixed(28.0), tabctl, .NewTab)
         }
+        v.rect("tabs_rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
         browser(app.tabs[ix], ix, mut v, p)
     }
     v.on_input(|move e| match e.kind {

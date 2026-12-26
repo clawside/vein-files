@@ -98,12 +98,32 @@ test "vein matugen refresh and fallback" {
         assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
         std.sys.write_text("/theme", "#zzz")?
         update(mut app, .Refresh)
-        assert app.pal.bg == 0x0C0C0D
+        assert app.pal.bg == 0x0B0B0D
     }
 }
 
 
 
+
+
+test "vein thumbnails scan image rows and map metadata" {
+    let s = State {}
+    s.rows.push(std.sys.DirEntry { name: "carpeta", kind: .Dir })
+    s.rows.push(std.sys.DirEntry { name: "nota.txt", kind: .File })
+    s.rows.push(std.sys.DirEntry { name: "atardecer.jpg", kind: .File })
+    s.rows.push(std.sys.DirEntry { name: "captura.PNG", kind: .File })
+    assert next_image_index(s, 0u64) is .Some(2u64)
+    assert next_image_index(s, 3u64) is .Some(3u64)
+    assert next_image_index(s, 4u64) is .None
+    assert thumb_at(s, "atardecer.jpg") is .None
+    s.thumb_names.push("atardecer.jpg")
+    s.thumb_ids.push(7u32)
+    s.thumb_ws.push(66u32)
+    s.thumb_hs.push(50u32)
+    assert thumb_at(s, "atardecer.jpg") is .Some((7u32, 66u32, 50u32))
+    assert format_label("foto.JPG") == "JPG"
+    assert format_label("nota") == "—"
+}
 
 test "vein network paths use human readable URIs" {
     provide { std.sys.MemFs } {

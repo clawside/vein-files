@@ -8,7 +8,7 @@
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron. Interface in Spanish and English.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views with native photo thumbnails, a preview pane, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron. Interface in Spanish and English.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -20,6 +20,8 @@ Open **Downloads** in one tab and **Documents** in another. You can browse the f
 > Version 0.4.0 lets you modify files. **Rename** protects existing destinations, and **Trash** asks for confirmation. Changes saved in an external editor affect the original file.
 
 ## What's new in 0.4.0
+
+The interface uses a graphite palette with a single red vein that marks the active tab, place and file. Image tiles and list rows render native thumbnails as soon as a folder opens, and the preview pane shows the selected photo or text file with its format and dimensions or line count. Selections, menus, thumbnails and preview changes use short settle transitions.
 
 | Control | Action |
 | --- | --- |

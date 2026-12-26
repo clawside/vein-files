@@ -1,15 +1,15 @@
 namespace vein
 
 @derive(Copy) struct Palette {
-    bg: u32 = 0x0C0C0D
-    panel: u32 = 0x161616
-    fg: u32 = 0xEDEDED
-    muted: u32 = 0x8A8A8A
+    bg: u32 = 0x0B0B0D
+    panel: u32 = 0x111113
+    fg: u32 = 0xEDEDEF
+    muted: u32 = 0x8F929A
     accent: u32 = 0xDC1F3A
-    active: u32 = 0x35121A
-    selected: u32 = 0xFFFFFF
-    edge: u32 = 0x2A2A2A
-    hover: u32 = 0x1E1E1E
+    active: u32 = 0x23252B
+    selected: u32 = 0xEDEDEF
+    edge: u32 = 0x24252A
+    hover: u32 = 0x1A1B1F
     on_accent: u32 = 0xFFFFFF
 }
 

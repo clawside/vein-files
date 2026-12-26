@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset, Poll }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset, Poll, Thumbs }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -38,6 +38,14 @@ struct State {
     pv_info: str = ""
     pv_err: str = ""
     pv_name: str = ""
+    thumb_names: Vec<str> = []
+    thumb_ids: Vec<u32> = []
+    thumb_ws: Vec<u32> = []
+    thumb_hs: Vec<u32> = []
+    thumb_folder: str = ""
+    thumb_scan: u64 = 0
+    thumbs_more: bool = false
+    thumbs_dirty: bool = false
 }
 
 fn picked_has(s: State, name: str) -> bool {
@@ -91,6 +99,7 @@ fn load(mut s: State, path: str, hidden: bool) needs { std.sys.Fs } {
     s.total = entries.len()
     s.error = false
     s.hidden = hidden
+    s.thumbs_dirty = true
 }
 
 fn visit(mut s: State, dest: str) needs { std.sys.Fs } {
@@ -115,6 +124,7 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .ZoomOut => ()
         .ZoomReset => ()
         .Poll => ()
+        .Thumbs => ()
         .Menu(i, x, y) => {
             if i < s.rows.len() {
                 let name = s.rows[i].name.clone()
@@ -254,6 +264,7 @@ pub fn main() -> u8 {
                     let h = ui.app.Runner.window_handle(r, ui.app.MAIN)
                     if h != 0u64 {
                         app.host = h
+                        ensure_thumbs(mut app)
                         ui.app.Runner.invalidate(mut r, ui.app.MAIN)
                     }
                 }
@@ -267,6 +278,9 @@ fn window_shell(app: App, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let _ = app
     ui.app.Shell.window(mut sh, ui.app.MAIN, "Vein Files", 990.0, 700.0)
     ui.app.Shell.every(mut sh, "vein-poll", std.time.seconds(1), .Poll)
+    if app.tabs.len() > 0u64 && app.active < app.tabs.len() && app.tabs[app.active].thumbs_more {
+        ui.app.Shell.every(mut sh, "vein-thumbs", std.time.millis(70), .Thumbs)
+    }
 }
 
 fn win_draw(_id: ui.app.Main, app: App, mut v: ui.View<Msg>) {
@@ -356,7 +370,7 @@ fn sync_preview(mut app: App) needs { std.sys.Fs, ui.WindowHost } {
         let sw = src.w.to_f32()
         let sh = src.h.to_f32()
         if sw <= 0.0 || sh <= 0.0 { return }
-        let maxw: f32 = 236.0
+        let maxw: f32 = 242.0
         let maxh: f32 = 300.0
         let scale = std.num.min<f32>(maxw / sw, maxh / sh)
         let ow = std.num.max<u32>(1u32, (sw * scale).to_u32())
@@ -394,6 +408,96 @@ fn sync_preview(mut app: App) needs { std.sys.Fs, ui.WindowHost } {
         app.tabs[ix].pv_kind = "text"
         app.tabs[ix].pv_info = if app.tabs[ix].english { "${lines} lines" } else { "${lines} líneas" }
     }
+}
+
+fn next_image_index(s: State, from: u64) -> Option<u64> {
+    for j in from..s.rows.len() {
+        if s.rows[j].kind != .Dir && image_name(s.rows[j].name) { return .Some(j) }
+    }
+    .None
+}
+
+fn thumb_at(s: State, name: str) -> Option<(u32, u32, u32)> {
+    for i in 0..s.thumb_names.len() {
+        if s.thumb_names[i] == name {
+            return .Some((s.thumb_ids[i], s.thumb_ws[i], s.thumb_hs[i]))
+        }
+    }
+    .None
+}
+
+fn release_thumbs(mut s: State, host: u64) needs { ui.WindowHost } {
+    if host != 0u64 {
+        for id in s.thumb_ids {
+            let _ = ui.WindowHost.release_image(host, id.to_u64())
+        }
+    }
+    s.thumb_names = []
+    s.thumb_ids = []
+    s.thumb_ws = []
+    s.thumb_hs = []
+}
+
+fn ensure_thumbs(mut app: App) needs { ui.WindowHost } {
+    let ix = app.active
+    if ix >= app.tabs.len() { return }
+    if !app.tabs[ix].thumbs_dirty && app.tabs[ix].thumb_folder == app.tabs[ix].path { return }
+    let host = app.host
+    let old_ids = app.tabs[ix].thumb_ids.clone()
+    if host != 0u64 {
+        for id in old_ids { let _ = ui.WindowHost.release_image(host, id.to_u64()) }
+    }
+    app.tabs[ix].thumb_names = []
+    app.tabs[ix].thumb_ids = []
+    app.tabs[ix].thumb_ws = []
+    app.tabs[ix].thumb_hs = []
+    app.tabs[ix].thumb_folder = app.tabs[ix].path.clone()
+    app.tabs[ix].thumb_scan = 0
+    app.tabs[ix].thumbs_dirty = false
+    app.tabs[ix].thumbs_more = next_image_index(app.tabs[ix], 0u64) is .Some(_)
+}
+
+fn make_thumb(path: str, host: u64) -> Option<(u32, u32, u32)> needs { std.sys.Fs, ui.WindowHost } {
+    if host == 0u64 { return .None }
+    let bytes = try { std.sys.Fs.read_regular_bounded(path, 32u64 * 1024u64 * 1024u64)? } catch {
+        std.sys.IoError { .. } => { return .None }
+    }
+    let raw = bytes.view_of()
+    if raw.len() == 0u64 { return .None }
+    let caps = image.Caps { max_pixels: 24_000_000u64, max_chunks: 4096u64 }
+    let src = try { image.decode(raw, caps)? } catch { _ => { return .None } }
+    let sw = src.w.to_f32()
+    let sh = src.h.to_f32()
+    if sw <= 0.0 || sh <= 0.0 { return .None }
+    let scale = std.num.min<f32>(66.0 / sw, 50.0 / sh)
+    let ow = std.num.max<u32>(1u32, (sw * scale).to_u32())
+    let oh = std.num.max<u32>(1u32, (sh * scale).to_u32())
+    let resized = try { image.resize(src, ow, oh)? } catch { _ => { return .None } }
+    let pix = resized.pixels
+    let up = ui.WindowHost.image(host, 0u64, pix.view_of(), ow.to_u64(), oh.to_u64())
+    if up == 0u64 { return .None }
+    .Some((up.to_u32(), ow, oh))
+}
+
+fn process_thumb(mut app: App) needs { std.sys.Fs, ui.WindowHost } {
+    let ix = app.active
+    if ix >= app.tabs.len() || app.host == 0u64 { return }
+    let idx = next_image_index(app.tabs[ix], app.tabs[ix].thumb_scan)
+    let Some(at) = idx else {
+        app.tabs[ix].thumbs_more = false
+        return
+    }
+    app.tabs[ix].thumb_scan = at + 1u64
+    let name = app.tabs[ix].rows[at].name.clone()
+    let path = std.path.join(app.tabs[ix].path, name.clone())
+    let host = app.host
+    if make_thumb(path, host) is .Some((id, tw, th)) {
+        app.tabs[ix].thumb_names.push(name)
+        app.tabs[ix].thumb_ids.push(id)
+        app.tabs[ix].thumb_ws.push(tw)
+        app.tabs[ix].thumb_hs.push(th)
+    }
+    app.tabs[ix].thumbs_more = next_image_index(app.tabs[ix], app.tabs[ix].thumb_scan) is .Some(_)
 }
 
 fn poll_live(mut app: App) needs { std.sys.Fs, std.sys.Process } {
@@ -477,9 +581,15 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
 
 fn on(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let _ = cmds
+    if msg is .Thumbs {
+        ensure_thumbs(mut app)
+        process_thumb(mut app)
+        return
+    }
     if msg is .Poll {
         poll_live(mut app)
         sync_preview(mut app)
+        ensure_thumbs(mut app)
         return
     }
     if msg is .Action(code) {
@@ -502,6 +612,9 @@ fn on(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             let dest = std.path.join(app.tabs[ix].path, app.tabs[ix].rows[0].name)
             visit(mut app.tabs[ix], dest)
         }
+    } else if msg is .CloseTab(i) {
+        if i < app.tabs.len() && app.tabs.len() > 1u64 { release_thumbs(mut app.tabs[i], app.host) }
+        update(mut app, msg)
     } else if msg is .Net(k) {
         let ix = app.active
         if k < app.tabs[ix].nets.len() {
@@ -513,6 +626,7 @@ fn on(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             }
         }
         sync_preview(mut app)
+        ensure_thumbs(mut app)
         return
     } else if msg is .Refresh {
         let mounted = usb_mount()
@@ -525,4 +639,5 @@ fn on(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         app.tabs[app.active].pv_src = ""
     } else { update(mut app, msg) }
     sync_preview(mut app)
+    ensure_thumbs(mut app)
 }
