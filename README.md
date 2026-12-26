@@ -1,12 +1,14 @@
 <div align="center">
 
-# Vein Files
+<img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
-**A Linux file manager written in [Blood](https://github.com/anomalyco/blood)**
+![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
+![VERSION](https://img.shields.io/badge/VERSION-0.4.0-DC1F3A?style=flat-square&labelColor=1b1d21)
+![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
+![PLATFORM](https://img.shields.io/badge/PLATFORM-FEDORA%20%7C%20WAYLAND-DC1F3A?style=flat-square&labelColor=1b1d21)
+![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-91C2FF)
-![Fedora with Wayland](https://img.shields.io/badge/Fedora-Wayland-294172)
-![Preview status](https://img.shields.io/badge/status-preview-65558F)
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction and loop mounts — native, local, no Electron.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
