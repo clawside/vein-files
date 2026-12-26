@@ -3,12 +3,12 @@
 <img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
-![VERSION](https://img.shields.io/badge/VERSION-0.4.0-DC1F3A?style=flat-square&labelColor=1b1d21)
+![VERSION](https://img.shields.io/badge/VERSION-0.5.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
-![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
+![STATUS](https://img.shields.io/badge/STATUS-PRE--ALPHA-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views with native photo thumbnails, a preview pane, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron. Interface in Spanish and English.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views with native photo thumbnails, a preview pane, an editable address bar, desktop actions, archive extraction, loop mounts, network shares and live USB/device places — native, local, no Electron. Interface in Spanish and English.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -17,11 +17,18 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> Version 0.4.0 lets you modify files. **Rename** protects existing destinations, and **Trash** asks for confirmation. Changes saved in an external editor affect the original file.
+> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing: the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates. Prebuilt testing packages are still the published **v0.4.0** builds; build 0.5.0 from source with `bash test.sh`. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
 
-## What's new in 0.4.0
+## What's new in 0.5.0 pre-alpha
 
-The interface uses a graphite palette with a single red vein that marks the active tab, place and file, and rounded line icons throughout. The header carries back and forward chevrons beside the Vein Files mark, while the toolbar path is an editable address bar: type an absolute path, `~`, `~/folder` or a folder relative to the current one and press Enter. Image tiles and list rows render native thumbnails as soon as a folder opens, and the preview pane shows the selected photo or text file with its format and dimensions or line count. Selections, menus, thumbnails and preview changes use short settle transitions.
+- **Graphite interface with one red vein.** A new palette, a single red accent marking the active tab, place and selected file, a compact 232 px Places sidebar, 284 px preview pane and a quieter file grid. Rounded line icons cover the sidebar, toolbar, header, folders and files.
+- **Native thumbnails on the files themselves.** Image files decode their own thumbnails and show them in both the grid and list views as soon as a folder opens; no thumbnail daemon or cache folder. Thumbnails fade in as they finish.
+- **Preview pane.** Selecting a supported photo or text file opens a right-hand preview with format and dimensions (or line count), decoded internally by Blood. Selecting an unsupported or unreadable file shows a quiet inline message.
+- **Editable address bar.** The toolbar path is now a real field: type an absolute path (`/home/you`), `~`, `~/folder` or a folder relative to the current folder and press Enter. Invalid paths leave the current view in place with a notice.
+- **History beside the mark.** Back and forward chevrons moved to the header next to the Vein Files logo; each tab keeps its own history, folder, list/grid mode and scroll position.
+- **Live places and freshness.** The sidebar refreshes every second: plugging or unplugging a USB drive, phone or network share updates the places list without restarting, and a tab leaves a folder that vanished instead of staying in a dead location. Mounted network shares replace the discovery shortcuts, and mounted devices show their real protocol/name.
+- **Short transitions.** Selection, hover, tab, menu, thumbnail and preview changes animate with small settle curves—no looping effects, bouncing springs or heavy glow.
+- **Bilingual and Trash-aware.** Spanish or English follows the system locale; Trash exposes Restore / Delete permanently and Empty Trash / Restore all from the context menu.
 
 | Control | Action |
 | --- | --- |
@@ -38,9 +45,20 @@ Inside **Trash**, the context menu adapts to the folder: right-click an item for
 
 The interface is bilingual: it follows the system locale, using Spanish when `LC_ALL`, `LC_MESSAGES` or `LANG` starts with `es`, and English otherwise. Desktop dialogs follow the same rule.
 
+### Address bar
+
+The toolbar address bar mirrors the current folder and accepts:
+
+- absolute paths (`/home/you/Projects` or `/mnt/data`)
+- `~` for your home folder and `~/folder` for a folder inside it
+- relative folder names (`Descargas`, `../Documents`)
+- trailing slashes are accepted and normalized
+
+Press **Enter** to navigate. The field selects all its text with **Ctrl+A** and stays focused for another path. If the target does not exist or is not a folder, the current tab stays where it is and a notice explains what failed. Back/forward history and the tab title update with each successful jump.
+
 ## Quick start
 
-Prebuilt **testing** binaries for Linux are available on the [Releases page](https://github.com/clawside/vein-files/releases/tag/v0.4.0):
+The latest published **testing** binaries for Linux are v0.4.0 on the [Releases page](https://github.com/clawside/vein-files/releases/tag/v0.4.0). The 0.5.0-pre-alpha source is built with `bash test.sh` until new packages are published:
 
 | Package | Install / run |
 | --- | --- |
@@ -48,7 +66,7 @@ Prebuilt **testing** binaries for Linux are available on the [Releases page](htt
 | Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.4.0-1_amd64.deb` |
 | Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.4.0-x86_64.AppImage && ./vein-files-0.4.0-x86_64.AppImage` |
 
-These are early testing builds. To compile from source on Fedora with Wayland, install the dependencies first.
+These are early pre-alpha/testing builds. To compile 0.5.0-pre-alpha from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
@@ -77,7 +95,7 @@ To test rename and Trash in a temporary directory, plus the USB device selection
 ## First walkthrough
 
 1. Press **+** to open the current folder in another tab.
-2. In **Places**, select **Downloads** and press **List**. If the sidebar is hidden, widen the window until it reaches 730 points.
+2. Type `~/Downloads` in the address bar and press **Enter**, or select **Downloads** in **Places**. Press **List** to switch views. If the sidebar is hidden, widen the window until it reaches 730 points. Click a photo to see its thumbnail in the grid and its preview on the right.
 3. Press **Show hidden** and check the counter at the bottom. It shows how many items are visible and how many were read in total.
 4. Switch back to the first tab to continue where you left off.
 
@@ -133,14 +151,16 @@ Environment variables `VEIN_NET_HOSTS` (comma-separated hosts), `VEIN_NET_URIS` 
 
 USB drives are mounted automatically when Vein Files starts. The sidebar refreshes every second: unplugging a USB drive, phone (Android MTP or iPhone) or network share updates the places list immediately, and the current tab leaves a vanished device instead of staying in a dead folder.
 
-### Preview pane
+### Preview pane and thumbnails
 
-Selecting an image or text file opens a preview pane on the right:
+Selecting an image or text file opens the preview pane on the right; image files also render small thumbnails directly inside their grid tiles and list rows.
 
-- **Images are previewed natively** (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) — decoded and scaled by Blood's own image package, with no external viewer or Python dependency. Dimensions are shown under the preview.
+- **Images are previewed natively** (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) — decoded and scaled by Blood's own image package, with no external viewer or Python dependency. The preview shows the format and dimensions; thumbnails are generated on demand in the background (up to 66 × 50 pixels).
 - **Text files** (`.txt`, `.md`, `.log`, `.csv`, `.json`, `.toml`, `.yaml`, `.ini`, `.conf`, `.xml`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`, `.c`, `.h`, `.cpp`, `.rs`, `.blood`, `.sql`, `Makefile`, `README`, `LICENSE`) are shown as scrollable, wrapped text with a line count.
-- Unsaved/unsupported or unreadable files show an inline error instead of breaking the preview.
- If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers. If a location is unavailable, the previous view is kept.
+- Unsupported, empty or unreadable files show an inline message instead of breaking the preview; a file over 32 MiB is skipped rather than freezing the window.
+- Thumbnails are temporary GPU images owned by the active folder; switching folders releases them rather than keeping an on-disk cache.
+
+Every mounted USB partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. If you insert a drive while the app is open, the one-second refresh mounts it and updates the sidebar automatically. If a location is unavailable, the previous view is kept.
 
 Folder reading is synchronous. Directories with many entries may take a while to respond.
 

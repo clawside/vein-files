@@ -1,5 +1,5 @@
 Name: vein-files
-Version: 0.4.0
+Version: 0.5.0
 Release: 1%{?dist}
 Summary: Explorador de archivos ligero con interfaz nativa en Blood
 License: MIT

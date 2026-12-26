@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-ver=0.4.0
+ver=0.5.0
 dist="$root/dist"
 top="$root/packaging/work"
 
@@ -92,7 +92,7 @@ Terminal=false
 Categories=Utility;
 MimeType=inode/directory;application/vnd.appimage;
 StartupNotify=true
-X-AppImage-Version=0.4.0
+X-AppImage-Version=0.5.0-pre-alpha
 EOF
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
