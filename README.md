@@ -51,10 +51,10 @@ sudo dnf install python3-gobject gtk3
 ```bash
 git clone https://github.com/clawside/vein-files.git
 cd vein-files
-bash probar.sh
+bash test.sh
 ```
 
-The [build script](probar.sh) downloads a pinned Blood revision into the user cache, checks the code, runs the [tests](vein/vein_tests.blood), and opens the app if it detects a graphical session. If you build over SSH without a display, run the command it prints at the end in a terminal on your desktop.
+The [build script](test.sh) downloads a pinned Blood revision into the user cache, checks the code, runs the [tests](vein/vein_tests.blood), and opens the app if it detects a graphical session. If you build over SSH without a display, run the command it prints at the end in a terminal on your desktop.
 
 To reopen the app from the project folder, run `./vein-files`.
 
