@@ -16,6 +16,9 @@ Requires: vulkan-loader
 Recommends: p7zip
 Recommends: unrar
 Recommends: udisks2
+Recommends: ntfs-3g
+Recommends: dosfstools
+Recommends: exfatprogs
 Recommends: fuse
 Recommends: mesa-vulkan-drivers
 

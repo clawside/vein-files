@@ -57,7 +57,7 @@ Architecture: amd64
 Maintainer: clawside <clawside@users.noreply.github.com>
 Installed-Size: $size
 Depends: libc6, libgcc-s1, libstdc++6, libglib2.0-0, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libpng16-16, libbz2-1.0, liblzma5, libpcre2-8-0, libffi8, libxml2, libbrotli1, libgraphite2-3, libxau6, zlib1g, libvulkan1, python3, python3-gi, gir1.2-gtk-3.0
-Recommends: unzip, p7zip-full, unrar-free | unrar, tar, udisks2, fuse3
+Recommends: unzip, p7zip-full, unrar-free | unrar, tar, udisks2, fuse3, ntfs-3g, dosfstools, exfatprogs
 Description: Explorador de archivos ligero con interfaz nativa en Blood
  Vein Files es un explorador de archivos para Linux con interfaz GPU
  (Vulkan/Wayland), selección múltiple, menú contextual, extracción de

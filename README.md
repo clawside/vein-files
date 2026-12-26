@@ -8,7 +8,7 @@
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction and loop mounts — native, local, no Electron.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB mounting — native, local, no Electron.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -50,10 +50,10 @@ These are early testing builds. To compile from source on Fedora with Wayland, i
 | Graphics | Vulkan driver and `wgpu-native` v29 in `/usr/local` |
 | Development libraries | Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig |
 
-For desktop actions, install PyGObject and GTK 3 on Fedora if you do not already have them. The main interface uses Blood. Keep `vein_actions.py` next to the executable.
+For desktop actions and USB mounting, install PyGObject, GTK 3, udisks2 and filesystem helpers on Fedora if you do not already have them. The main interface uses Blood. Keep `vein_actions.py` next to the executable.
 
 ```bash
-sudo dnf install python3-gobject gtk3
+sudo dnf install python3-gobject gtk3 udisks2 ntfs-3g dosfstools exfatprogs
 ```
 
 ```bash
@@ -66,7 +66,7 @@ The [build script](test.sh) downloads a pinned Blood revision into the user cach
 
 To reopen the app from the project folder, run `./vein-files`.
 
-To test rename and Trash in a temporary directory, run `/usr/bin/python3 test_actions.py`. Dialog responses are simulated.
+To test rename and Trash in a temporary directory, plus the USB device selection and mount commands, run `/usr/bin/python3 test_actions.py`. Dialog responses are simulated.
 
 ## First walkthrough
 
@@ -107,7 +107,7 @@ To disable the integration, remove the `[templates.vein_files]` section, rename 
 | Network | `$XDG_RUNTIME_DIR/gvfs` |
 | Trash | `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files` |
 
-Vein Files shows already-mounted resources. It does not mount drives, discover servers, or restore items from Trash. If a location is unavailable, the previous view is kept.
+USB drives are mounted automatically when Vein Files starts, and again when you open **External devices** or press **Reload**. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers or restore items from Trash. If a location is unavailable, the previous view is kept.
 
 Folder reading is synchronous. Directories with many entries may take a while to respond.
 

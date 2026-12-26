@@ -40,6 +40,52 @@ class Actions(TestCase):
         self.assertFalse(src.exists())
         self.assertEqual((root/"data/Trash/files/muestra.txt").read_text(), "prueba")
 
+    def test_usb_targets_accepts_ntfs_fat_fat32_and_exfat(self):
+        tree = {
+            "blockdevices": [
+                {"name": "sda", "path": "/dev/sda", "type": "disk", "rm": True, "tran": "usb",
+                 "hotplug": True, "fstype": None, "mountpoints": [], "children": [
+                    {"name": "sda1", "path": "/dev/sda1", "fstype": "ntfs", "mountpoints": [], "label": "NTFS USB"},
+                    {"name": "sda2", "path": "/dev/sda2", "fstype": "vfat", "mountpoints": [None], "label": "FAT32"},
+                    {"name": "sda3", "path": "/dev/sda3", "fstype": "vfat", "mountpoints": ["/run/media/x/OLD"], "label": "mounted"},
+                    {"name": "sda4", "path": "/dev/sda4", "fstype": "exfat", "mountpoints": [], "label": "exFAT"},
+                 ]},
+                {"name": "sdb", "path": "/dev/sdb", "type": "disk", "rm": False, "tran": "usb",
+                 "hotplug": False, "fstype": "vfat", "mountpoints": [], "children": None},
+                {"name": "nvme0n1", "path": "/dev/nvme0n1", "type": "disk", "rm": False, "tran": "nvme",
+                 "children": [{"name": "nvme0n1p1", "path": "/dev/nvme0n1p1", "fstype": "vfat",
+                                "mountpoints": ["/boot/efi"]}]},
+            ]
+        }
+        self.assertEqual(ui.usb_targets(__import__("json").dumps(tree)), [
+            ("/dev/sda1", "ntfs", "NTFS USB"),
+            ("/dev/sda2", "vfat", "FAT32"),
+            ("/dev/sda4", "exfat", "exFAT"),
+            ("/dev/sdb", "vfat", ""),
+        ])
+        self.assertEqual(ui.usb_targets("not json"), [])
+
+    def test_usb_mount_calls_udisks_and_reports_paths(self):
+        old_targets, old_run = ui.removable_targets, ui.subprocess.run
+        ui.removable_targets = lambda: [("/dev/sda1", "ntfs", "USB")]
+        class Done:
+            returncode = 0
+            stdout = "Mounted /dev/sda1 at /run/media/user/USB\n"
+            stderr = ""
+        calls = []
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            return Done()
+        ui.subprocess.run = fake
+        try:
+            res = ui.usb_mount()
+        finally:
+            ui.removable_targets, ui.subprocess.run = old_targets, old_run
+        self.assertEqual(res["mounted"], ["/run/media/user/USB"])
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(calls, [["udisksctl", "mount", "-b", "/dev/sda1", "--no-user-interaction"]])
+
+
 
 if __name__ == "__main__":
     main()

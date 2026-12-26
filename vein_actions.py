@@ -1,5 +1,6 @@
 """Diálogos de escritorio para Vein Files en Linux."""
 import ctypes
+import json
 import os
 import re
 import subprocess
@@ -43,6 +44,83 @@ def unique_dir(base):
         dest = "%s (%d)" % (base, n)
         n += 1
     return dest
+
+
+
+USB_FSTYPES = ("ntfs", "ntfs3", "vfat", "fat", "fat32", "msdos", "exfat",
+               "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "hfs", "hfsplus",
+               "iso9660", "udf")
+
+
+def usb_targets(text):
+    """Return unmounted filesystems on removable/USB block devices from `lsblk -J`."""
+    try:
+        tree = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    found = []
+
+    def walk(node, removable):
+        kids = node.get("children") or []
+        usb = (removable or bool(node.get("rm")) or bool(node.get("hotplug"))
+               or (node.get("tran") or "").lower() == "usb")
+        if kids:
+            for kid in kids:
+                walk(kid, usb)
+            return
+        fstype = (node.get("fstype") or "").lower()
+        if not usb or fstype not in USB_FSTYPES:
+            return
+        mounts = [m for m in (node.get("mountpoints") or []) if m]
+        if mounts:
+            return
+        path = node.get("path") or ""
+        if path.startswith("/dev/"):
+            found.append((path, fstype, node.get("label") or ""))
+
+    for node in tree.get("blockdevices") or []:
+        walk(node, False)
+    return found
+
+
+def removable_targets():
+    done = subprocess.run(
+        ["lsblk", "-J", "-o", "NAME,PATH,TYPE,RM,TRAN,FSTYPE,LABEL,MOUNTPOINTS,HOTPLUG"],
+        capture_output=True, text=True, errors="replace")
+    if done.returncode != 0:
+        return []
+    return usb_targets(done.stdout)
+
+
+def usb_mount(log=None):
+    """Mount every unmounted filesystem on removable/USB drives with udisks2.
+
+    Supports NTFS (ntfs-3g / ntfs3), FAT/FAT32 (vfat), exFAT and other
+    udisks2 filesystems. Never formats or overwrites anything.
+    """
+    result = {"mounted": [], "errors": []}
+    for device, fstype, label in removable_targets():
+        try:
+            done = subprocess.run(
+                ["udisksctl", "mount", "-b", device, "--no-user-interaction"],
+                capture_output=True, text=True, errors="replace")
+        except OSError as exc:
+            result["errors"].append((device, str(exc)))
+            if log:
+                log.write("%s: %s\n" % (device, exc))
+            continue
+        out = ((done.stdout or "") + (done.stderr or "")).strip()
+        if done.returncode == 0:
+            match = re.search(r"Mounted\s+\S+\s+at\s+(.+?)\s*$", out, re.MULTILINE)
+            point = match.group(1).strip() if match else device
+            result["mounted"].append(point)
+            if log:
+                log.write("mounted %s (%s %s) at %s\n" % (device, fstype, label, point))
+        else:
+            result["errors"].append((device, out or "udisksctl mount failed"))
+            if log:
+                log.write("error %s (%s): %s\n" % (device, fstype, out))
+    return result
 
 
 def notify(text, detail=""):
@@ -203,6 +281,13 @@ def perform(op, path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "usb-mount":
+        outcome = usb_mount()
+        for point in outcome["mounted"]:
+            print("mounted\t" + point)
+        for device, message in outcome["errors"]:
+            print("error\t%s\t%s" % (device, message), file=sys.stderr)
+        sys.exit(2 if outcome["errors"] else 0)
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk
