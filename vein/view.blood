@@ -123,8 +123,8 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                     }
                 }
             }
-            let detail = if s.picked.len() > 1u64 { "${s.picked.len()} seleccionados" } else if s.selected == "" { "Solo lectura" } else { s.selected.clone() }
-            v.text_box("status", "${n} de ${total} elementos   ·   ${detail}", .Fill, .Hug, muted)
+            let status = if s.picked.len() > 1u64 { "${n} de ${total} elementos   ·   ${s.picked.len()} seleccionados" } else if s.selected == "" { "${n} de ${total} elementos" } else { "${n} de ${total} elementos   ·   ${s.selected}" }
+            v.text_box("status", status, .Fill, .Hug, muted)
         }
     }
 }
