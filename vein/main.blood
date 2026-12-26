@@ -6,6 +6,8 @@ struct State {
     rows: Vec<std.sys.DirEntry> = []
     home: str = "/"
     places: Vec<str> = []
+    labels: Vec<str> = []
+    media: str = ""
     back: Vec<str> = []
     forward: Vec<str> = []
     list: bool = false
@@ -205,6 +207,7 @@ pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
         desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
         let usb_ok = usb_mount()
+        refresh_usb(mut s)
         let args = std.os.args()
         if args.len() > 0u64 {
             let arg = args[0].clone()
@@ -243,6 +246,8 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
             let tab = State {}
             tab.home = app.tabs[ix].home.clone()
             tab.places = app.tabs[ix].places.clone()
+            tab.labels = app.tabs[ix].labels.clone()
+            tab.media = app.tabs[ix].media.clone()
             tab.list = app.tabs[ix].list
             load(mut tab, app.tabs[ix].path, app.tabs[ix].hidden)
             app.tabs.push(move tab)
@@ -273,21 +278,9 @@ fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
             app.tabs[i].menu = true
             action(mut app.tabs[i], 0)
         } else { update(mut app, msg) }
-    } else if msg is .Place(i) {
-        if i == 7u64 {
-            let mounted = usb_mount()
-            update(mut app, msg)
-            if !mounted {
-                app.tabs[app.active].notice = "No se pudo montar un USB. Revisa udisks2 y udisksctl."
-            } else if app.tabs[app.active].error {
-                app.tabs[app.active].error = false
-                app.tabs[app.active].notice = "No hay dispositivos externos montados."
-            }
-            return move cmds
-        }
-        update(mut app, msg)
     } else if msg is .Refresh {
         let mounted = usb_mount()
+        for t in 0..app.tabs.len() { refresh_usb(mut app.tabs[t]) }
         update(mut app, msg)
         if !mounted { app.tabs[app.active].notice = "No se pudo montar un USB. Revisa udisks2 y udisksctl." }
     } else { update(mut app, msg) }

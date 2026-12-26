@@ -28,8 +28,6 @@ fn palette(text: str) -> Palette {
         active: colors[5], selected: colors[6], edge: colors[7], hover: colors[8], on_accent: colors[9] }
 }
 
-const LABELS: [str; 10] = ["Inicio","Equipo","Documentos","Música","Imágenes","Videos","Descargas","Dispositivos externos","Red","Papelera"]
-
 fn folder(home: str, dirs: str, key: str, es: str, en: str) -> str needs { std.sys.Fs } {
     for line in std.text.split(dirs, "\n") {
         let val = std.text.strip_prefix(line, "XDG_${key}_DIR=\"") ?? ""
@@ -50,12 +48,45 @@ fn folder(home: str, dirs: str, key: str, es: str, en: str) -> str needs { std.s
 
 fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
     s.home = home.clone()
+    s.media = media.clone()
     let dirs = std.sys.Fs.read_text(std.path.join(config, "user-dirs.dirs")) ?? ""
     s.places = [home.clone(), "/", folder(home, dirs, "DOCUMENTS", "Documentos", "Documents"),
         folder(home, dirs, "MUSIC", "Música", "Music"), folder(home, dirs, "PICTURES", "Imágenes", "Pictures"),
         folder(home, dirs, "VIDEOS", "Vídeos", "Videos"), folder(home, dirs, "DOWNLOAD", "Descargas", "Downloads"),
-        media.clone(), net.clone(), std.path.join(data, "Trash/files")]
+        net.clone(), std.path.join(data, "Trash/files")]
+    s.labels = ["Inicio", "Equipo", "Documentos", "Música", "Imágenes", "Videos", "Descargas", "Red", "Papelera"]
     load(mut s, home, false)
+}
+
+fn usb_dirs(media: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = try { std.sys.Fs.list(media)? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if e.kind == .Dir && !e.name.starts_with(".") { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+fn refresh_usb(mut s: State) needs { std.sys.Fs } {
+    if s.media == "" || s.places.len() < 9u64 || s.labels.len() < 9u64 { return }
+    let n = s.places.len()
+    let next_places: Vec<str> = []
+    let next_labels: Vec<str> = []
+    for j in 0..7u64 {
+        next_places.push(s.places[j].clone())
+        next_labels.push(s.labels[j].clone())
+    }
+    for name in usb_dirs(s.media) {
+        next_places.push(std.path.join(s.media, name.clone()))
+        next_labels.push("Unidad de USB · ${name}")
+    }
+    for j in (n - 2u64)..n {
+        next_places.push(s.places[j].clone())
+        next_labels.push(s.labels[j].clone())
+    }
+    s.places = move next_places
+    s.labels = move next_labels
 }
 
 fn init(mut s: State, home: str) needs { std.sys.Fs } {

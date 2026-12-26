@@ -8,7 +8,7 @@
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PREVIEW-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB mounting — native, local, no Electron.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views, desktop actions, archive extraction, loop mounts and automatic USB drives in the sidebar — native, local, no Electron.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -103,11 +103,11 @@ To disable the integration, remove the `[templates.vein_files]` section, rename 
 | --- | --- |
 | Home and Computer | `$HOME` and `/` |
 | Personal folders | Paths from XDG's `user-dirs.dirs`, with Spanish or English names as fallback |
-| External devices | `/run/media/$USER` |
+| USB drives | Each mounted partition under `/run/media/$USER` gets its own **Unidad de USB · label** sidebar entry |
 | Network | `$XDG_RUNTIME_DIR/gvfs` |
 | Trash | `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files` |
 
-USB drives are mounted automatically when Vein Files starts, and again when you open **External devices** or press **Reload**. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers or restore items from Trash. If a location is unavailable, the previous view is kept.
+USB drives are mounted automatically when Vein Files starts. If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers or restore items from Trash. If a location is unavailable, the previous view is kept.
 
 Folder reading is synchronous. Directories with many entries may take a while to respond.
 

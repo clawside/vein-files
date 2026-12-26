@@ -74,20 +74,22 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                 v.col("places", ui.Box { gap: 5.0 }) { mut v =>
                     v.text_box("section", "LUGARES", .Fill, .Fixed(32.0), muted)
                     for j in 0..s.places.len() {
-                        if j == 2 || j == 7 || j == 9 {
+                        if j == 2 || j == 7 || j == s.places.len() - 1u64 {
                             v.col("gap${j}", ui.Box { h: .Fixed(19.0), justify: .Center }) { mut v =>
                                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
                             }
                         }
                         let current = s.places[j] == s.path
+                        let label = if j < s.labels.len() { s.labels[j].clone() } else { s.places[j].clone() }
+                        let icon = if j == s.places.len() - 2u64 { 8u64 } else if j == s.places.len() - 1u64 { 9u64 } else if j >= 7u64 { 7u64 } else { j }
                         let bg = if current { ink(p.active) } else { ui.Color.clear() }
                         let st = v.style(ui.Style { bg: .Some(bg), radius: 2.0, hover_bg: .Some(ink(p.hover)), border_w: 1.0,
                             border: .Some(if current { ink(p.accent) } else { ui.Color.clear() }), hover_border: .Some(ink(p.accent)), animate: true, transition: .Curve(ui.motion.SNAP.enter) })
                         v.row("place${j}", ui.Box { style: st, h: .Hug, pad: ui.Insets.xy(8.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
                             v.on_click(.Place(j))
-                            v.describe(0u8, LABELS[j])
-                            symbol(mut v, j, ink(p.accent))
-                            v.text_box("label", LABELS[j], .Fill, .Hug, v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.fg })) }))
+                            v.describe(0u8, label)
+                            symbol(mut v, icon, ink(p.accent))
+                            v.text_box("label", label, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.fg })) }))
                         }
                     }
                 }

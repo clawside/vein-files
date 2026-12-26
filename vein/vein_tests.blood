@@ -101,15 +101,42 @@ test "vein matugen refresh and fallback" {
         assert app.pal.bg == 0x0C0C0D
     }
 }
+test "vein sidebar lists each USB drive separately" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        std.sys.Fs.create_dir("/media")?
+        for name in ["USB-A", "USB-B", "USB-C", "USB-D", "USB-E", "USB-F"] {
+            std.sys.Fs.create_dir(std.path.join("/media", name))?
+        }
+        refresh_usb(mut s)
+        assert s.places.len() == 15u64 && s.labels.len() == 15u64
+        assert s.labels[7] == "Unidad de USB · USB-A"
+        assert s.places[7] == "/media/USB-A"
+        assert s.labels[12] == "Unidad de USB · USB-F"
+        assert s.places[13] == "/gvfs" && s.labels[13] == "Red"
+        assert s.places[14] == "/data/Trash/files" && s.labels[14] == "Papelera"
+        refresh_usb(mut s)
+        assert s.places.len() == 15u64 && s.labels.len() == 15u64
+        let app = App {}
+        app.tabs.push(move s)
+        let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+        let w = ui.Scene.open<Msg>(512u64, 990.0, 720.0)
+        let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        assert !(kind is ui.engine.FrameKind.Idle)
+    }
+}
+
 test "vein XDG shortcuts and rail" {
     provide { std.sys.MemFs } {
         std.sys.write_text("/user-dirs.dirs", "XDG_DOCUMENTS_DIR=\"$$HOME/Informes\"\n")?
         let s = State {}
         desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
-        assert s.places.len() == 10
+        assert s.places.len() == 9
+        assert s.labels.len() == 9
         assert s.places[2] == "/home/test/Informes"
-        assert s.places[7] == "/media" && s.places[8] == "/gvfs"
-        assert s.places[9] == "/data/Trash/files"
+        assert s.places[7] == "/gvfs" && s.labels[7] == "Red"
+        assert s.places[8] == "/data/Trash/files" && s.labels[8] == "Papelera"
         let app = App {}
         app.tabs.push(move s)
         app.tabs.push(State {})
