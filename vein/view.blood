@@ -2,14 +2,6 @@ namespace vein
 
 fn ink(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
-fn fit_name(s: str, max_bytes: u64) -> str {
-    if max_bytes < 2u64 { return "…" }
-    if s.len() <= max_bytes { return s.clone() }
-    let cut = s.floor_char_boundary(max_bytes - 1u64)
-    let part = s[0..cut]
-    return "${part}…"
-}
-
 fn archive_name(name: str) -> bool {
     name.ends_with(".zip") || name.ends_with(".7z") || name.ends_with(".rar") || name.ends_with(".tar") || name.ends_with(".tar.gz") || name.ends_with(".tgz") || name.ends_with(".tar.xz") || name.ends_with(".txz") || name.ends_with(".tar.bz2") || name.ends_with(".tbz2") || name.ends_with(".gz") || name.ends_with(".xz") || name.ends_with(".bz2")
 }
@@ -44,23 +36,20 @@ fn glyph(mut v: ui.View<Msg>, e: std.sys.DirEntry, p: Palette) {
 
 fn tile(mut v: ui.View<Msg>, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette) {
     let bg = if selected { ink(p.active) } else { ui.Color.clear() }
-    let st = v.style(ui.Style { radius: 10.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), clip_children: true, animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(bg), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), animate: true, transition: .Curve(ui.motion.SETTLE.enter) })
     let txt = v.style(ui.Style { color: .Some(ink(p.fg)), text_align: .Some(.Center) })
-    let raw_budget = if list { ((cell - 100.0) / 8.0).to_u64() } else { ((cell - 12.0) / 8.0 * 2.0).to_u64() }
-    let budget = if raw_budget < 4u64 { 4u64 } else { raw_budget }
-    let shown = fit_name(e.name, budget)
     if list {
-        v.row("entry${i}", ui.Box { style: st, h: .Fixed(38.0), gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("entry${i}", ui.Box { style: st, h: .Hug, gap: 12.0, align: .Center, pad: ui.Insets.all(6.0) }) { mut v =>
             v.describe(0u8, e.name)
             let kind = if e.kind == .Dir { "Carpeta" } else if e.kind == .Symlink { "Enlace" } else { "Archivo" }
             v.text_box("kind", kind, .Fixed(70.0), .Hug, v.style(ui.Style { color: .Some(ink(p.accent)) }))
-            v.text("name", shown, txt)
+            v.text_box("name", e.name, .Fill, .Hug, txt)
         }
     } else {
-        v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Fixed(105.0), style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+        v.col("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, gap: 9.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
             v.describe(0u8, e.name)
             glyph(mut v, e, p)
-            v.text_box("name", shown, .Fill, .Hug, txt)
+            v.text_box("name", e.name, .Fill, .Hug, txt)
         }
     }
     v.on_input(|move e| context(i, move e))
@@ -131,7 +120,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                 }
             }
             let detail = if s.picked.len() > 1u64 { "${s.picked.len()} seleccionados" } else if s.selected == "" { "Solo lectura" } else { s.selected.clone() }
-            v.text("status", "${n} de ${total} elementos   ·   ${detail}", muted)
+            v.text_box("status", "${n} de ${total} elementos   ·   ${detail}", .Fill, .Hug, muted)
         }
     }
 }
@@ -158,7 +147,10 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
     let mountable = !s.directory && mount_name(s.selected)
     let rows: f32 = if s.directory { 4.0 } else { 5.0 } + if arch { 1.0 } else { 0.0 } + if mountable { 1.0 } else { 0.0 }
     let mw: f32 = 236.0
-    let mh: f32 = 52.0 + rows * 36.0 + 12.0
+    let title_bytes = s.selected.len()
+    let title_lines = if title_bytes > 24u64 { (title_bytes + 23u64) / 24u64 } else { 1u64 }
+    let title_extra = if title_lines > 1u64 { (title_lines - 1u64).to_f32() * 17.0 } else { 0.0 }
+    let mh: f32 = 52.0 + rows * 36.0 + 12.0 + title_extra
     let left0 = if s.mx + mw + 8.0 > vw { vw - mw - 8.0 } else { s.mx }
     let left = if left0 < 8.0 { 8.0 } else { left0 }
     let top0 = if s.my + mh + 8.0 > vh { vh - mh - 8.0 } else { s.my }
@@ -189,7 +181,7 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                     transition: .Curve(ui.motion.SETTLE.enter)
                 })
                 v.col("ctx_panel", ui.Box { w: .Fixed(mw), style: panel, gap: 2.0 }) { mut v =>
-                    v.text_box("ctx_title", s.selected, .Fill, .Fixed(26.0), v.style(ui.Style { color: .Some(ink(p.muted)) }))
+                    v.text_box("ctx_title", s.selected, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
                     menu_sep(mut v, "ctx_sep0", p)
                     menu_item(mut v, "ctx_open", "Abrir", .Action(0), p)
                     menu_item(mut v, "ctx_choose", "Abrir con…", .Action(1), p)
@@ -207,15 +199,23 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
 
 fn draw(app: App, mut v: ui.View<Msg>) {
     let p = app.pal
-    let root = v.style(ui.Style { bg: .Some(ink(p.bg)) })
+    let zoom = app.zoom_pct.to_f32() / 100.0
+    let vw = v.width()
+    let vh = v.height()
+    let lw = vw / zoom
+    let root = v.style(ui.Style { bg: .Some(ink(p.bg)), scale: zoom, anchor_x: 0.0, anchor_y: 0.0 })
     let title = v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
     let ix = app.active
     let n = app.tabs.len()
-    let capacity = if v.width() < 620.0 { 1u64 } else { ((v.width() - 300.0) / 158.0).to_u64() }
+    let capacity = if lw < 620.0 { 1u64 } else { ((lw - 300.0) / 158.0).to_u64() }
     let first = if ix >= capacity { ix - capacity + 1 } else { 0u64 }
     let action = v.style(ui.Style { radius: 8.0, color: .Some(ink(p.fg)), bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
-    v.stack("root_stack", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+    v.stack("root_stack", ui.Box { w: .Fixed(lw), h: .Fixed(vh / zoom), style: root }) { mut v =>
     v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { cmd: true }, .SelectAll)
+    v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, .ZoomIn)
+    v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods { cmd: true, shift: true }, .ZoomIn)
+    v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomOut)
+    v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomReset)
     v.col("app", ui.Box { h: .Fill }) { mut v =>
         v.row("tabs", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), align: .Center }) { mut v =>
             v.col("logo", ui.Box { w: .Fixed(34.0), h: .Fixed(32.0), align: .Center, justify: .Center,
@@ -244,6 +244,12 @@ fn draw(app: App, mut v: ui.View<Msg>) {
         }
         browser(app.tabs[ix], ix, mut v, p)
     }
+    v.on_input(|move e| match e.kind {
+        .Wheel { dy, .. } => if e.mods.cmd || e.mods.ctrl {
+            if dy < 0.0 { .Send(.ZoomIn) } else if dy > 0.0 { .Send(.ZoomOut) } else { .Take }
+        } else { .Pass },
+        _ => .Pass,
+    })
     if app.tabs[ix].menu { context_menu(mut v, app.tabs[ix], p) }
     }
 }

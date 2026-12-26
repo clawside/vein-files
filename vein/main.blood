@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -93,6 +93,9 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .CloseTab(_) => ()
         .Switch(_) => ()
         .Action(_) => ()
+        .ZoomIn => ()
+        .ZoomOut => ()
+        .ZoomReset => ()
         .Menu(i, x, y) => {
             if i < s.rows.len() {
                 let name = s.rows[i].name.clone()
@@ -223,6 +226,7 @@ struct App {
     pal: Palette = Palette {}
     tabs: Vec<State> = []
     active: u64 = 0
+    zoom_pct: u64 = 100
 }
 
 fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
@@ -230,6 +234,9 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
     app.tabs[ix].notice = ""
     if !(msg is .Down) { app.tabs[ix].menu = false }
     match msg {
+        .ZoomIn => { if app.zoom_pct < 150u64 { app.zoom_pct += 10u64 } }
+        .ZoomOut => { if app.zoom_pct > 80u64 { app.zoom_pct -= 10u64 } }
+        .ZoomReset => { app.zoom_pct = 100u64 }
         .NewTab => {
             let tab = State {}
             tab.home = app.tabs[ix].home.clone()
