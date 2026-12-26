@@ -43,7 +43,7 @@ fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn arrow(mut v: ui.View<Msg>, k: str, id: u64, label: str, enabled: bool, msg: Msg, p: Palette) {
-    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), radius: 8.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(if enabled { p.hover } else { p.panel })), radius: 2.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     v.col(k, ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: st, align: .Center, justify: .Center }) { mut v =>
         if enabled { v.on_click(msg) }
         v.describe(0u8, label)

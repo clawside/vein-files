@@ -98,7 +98,7 @@ test "vein matugen refresh and fallback" {
         assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
         std.sys.write_text("/theme", "#zzz")?
         update(mut app, .Refresh)
-        assert app.pal.bg == 0x111214
+        assert app.pal.bg == 0x0C0C0D
     }
 }
 test "vein XDG shortcuts and rail" {
