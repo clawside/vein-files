@@ -91,6 +91,22 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                             symbol(mut v, icon, ink(p.accent))
                             v.text_box("label", label, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.fg })) }))
                         }
+                        if j == s.places.len() - 2u64 {
+                            for k in 0..s.nets.len() {
+                                let nlabel = if k < s.net_labels.len() { s.net_labels[k].clone() } else { s.nets[k].clone() }
+                                let net_style = v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 2.0, hover_bg: .Some(ink(p.hover)), border_w: 1.0,
+                                    border: .Some(ui.Color.clear()), hover_border: .Some(ink(p.accent)), animate: true, transition: .Curve(ui.motion.SNAP.enter) })
+                                v.row("net${k}", ui.Box { style: net_style, h: .Hug, pad: ui.Insets.xy(8.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
+                                    v.on_click(.Net(k))
+                                    v.describe(0u8, nlabel)
+                                    symbol(mut v, 8, ink(p.accent))
+                                    v.text_box("label", nlabel, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)) }))
+                                }
+                            }
+                        }
+                        if j == s.places.len() - 1u64 {
+                            v.on_input(|move e| trash_place_context(move e))
+                        }
                     }
                 }
             }

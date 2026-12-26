@@ -108,8 +108,26 @@ To disable the integration, remove the `[templates.vein_files]` section, rename 
 | Home and Computer | `$HOME` and `/` |
 | Personal folders | Paths from XDG's `user-dirs.dirs`, with Spanish or English names as fallback |
 | USB drives | Each mounted partition under `/run/media/$USER` gets its own **Unidad de USB · label** sidebar entry |
-| Network | `$XDG_RUNTIME_DIR/gvfs` |
+| Network | Mounted shares under `$XDG_RUNTIME_DIR/gvfs`, plus discovered SMB shares and **Connect…** while nothing is mounted |
 | Trash | `$XDG_DATA_HOME/Trash/files`, normally `~/.local/share/Trash/files` |
+
+### Network shares
+
+**Network** discovers SMB/Samba hosts with NetBIOS broadcast and Avahi and lists their shares, plus a **Connect…** entry for manual SMB, SFTP, FTP, WebDAV, WebDAV HTTPS, AFP and NFS connections. When any network share is mounted, the shortcut list hides and the share appears under **Network** itself. Mounting uses GVfs and your desktop session; credentials are asked only when needed.
+
+You can name hosts explicitly in `$XDG_CONFIG_HOME/vein-files/network.conf` (normally `~/.config/vein-files/network.conf`):
+
+```ini
+# SMB host(s) to scan for shares
+host=DESK
+# Optional direct shortcuts for other protocols
+uri=sftp://user@server/|My server
+uri=davs://server/webdav/|WebDAV
+# Skip LAN discovery when hosts are configured explicitly
+discover=no
+```
+
+Environment variables `VEIN_NET_HOSTS` (comma-separated hosts), `VEIN_NET_URIS` (comma-separated URIs, optional `|label`) and `VEIN_NET_DISCOVER=1` override the configuration. Installed GVfs backends determine the available protocols: `gvfs-smb` for SMB/Samba, built-in SFTP/FTP/WebDAV/AFP, and `gvfs-nfs` for NFS.
 
 USB drives are mounted automatically when Vein Files starts. If you insert a drive while the app is open, press **Reload** to mount it and refresh the sidebar. Every mounted partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. Vein Files does not discover servers. If a location is unavailable, the previous view is kept.
 

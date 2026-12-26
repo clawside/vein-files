@@ -154,6 +154,39 @@ class Actions(TestCase):
             self.assertEqual((root / "back2" / ("g%d.txt" % index)).read_text(), str(index))
 
 
+    def test_network_config_env_and_mounted_shortcuts(self):
+        old_cfg, old_hosts, old_runtime = os.environ.get("XDG_CONFIG_HOME"), os.environ.get("VEIN_NET_HOSTS"), os.environ.get("XDG_RUNTIME_DIR")
+        old_discover, old_uris = os.environ.get("VEIN_NET_DISCOVER"), os.environ.get("VEIN_NET_URIS")
+        try:
+            cfg = root / "netcfg" / "vein-files"
+            cfg.mkdir(parents=True, exist_ok=True)
+            (cfg / "network.conf").write_text("host=DESK\nuri=sftp://claw@server/|Server\ndiscover=no\n")
+            os.environ["XDG_CONFIG_HOME"] = str(root / "netcfg")
+            os.environ["VEIN_NET_HOSTS"] = "NAS"
+            os.environ.pop("VEIN_NET_URIS", None); os.environ.pop("VEIN_NET_DISCOVER", None)
+            hosts, uris, discover = ui._net_sources()
+            self.assertEqual(hosts, ["NAS", "DESK"])
+            self.assertEqual(uris, [("sftp://claw@server/", "Server")])
+            self.assertFalse(discover)
+            self.assertEqual(ui._uri_label("smb://DESK/datos"), "DESK/datos (SMB)")
+
+            runtime = root / "runtime"
+            gvfs = runtime / "gvfs"
+            gvfs.mkdir(parents=True, exist_ok=True)
+            (gvfs / "smb-share:server=desk,share=datos").mkdir()
+            os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+            self.assertEqual(ui._network_mounts(), ["smb-share:server=desk,share=datos"])
+            self.assertEqual(ui.net_entries(), [])
+        finally:
+            for key, value in (("XDG_CONFIG_HOME", old_cfg), ("VEIN_NET_HOSTS", old_hosts),
+                               ("VEIN_NET_URIS", old_uris), ("VEIN_NET_DISCOVER", old_discover),
+                               ("XDG_RUNTIME_DIR", old_runtime)):
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
 
 if __name__ == "__main__":
     main()

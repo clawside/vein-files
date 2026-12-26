@@ -102,6 +102,29 @@ test "vein matugen refresh and fallback" {
     }
 }
 
+
+
+test "vein network entries parse and localize" {
+    let s = State {}
+    apply_net_lines(mut s, "smb://DESK/datos\tDESK · datos (SMB)\nsftp://claw@server/\tserver (SFTP)\n")
+    assert s.nets.len() == 3u64 && s.net_labels.len() == 3u64
+    assert s.nets[0] == "smb://DESK/datos" && s.net_labels[0] == "DESK · datos (SMB)"
+    assert s.nets[1] == "sftp://claw@server/" && s.net_labels[1] == "server (SFTP)"
+    assert s.nets[2] == "@connect" && s.net_labels[2] == "Conectar…"
+    let en = State { english: true }
+    apply_net_lines(mut en, "")
+    assert en.nets.len() == 0u64 && en.net_labels.len() == 0u64
+    apply_net_lines(mut en, "smb://DESK/datos\tDESK · datos (SMB)\n")
+    assert en.nets.len() == 2u64
+    assert en.nets[1] == "@connect" && en.net_labels[1] == "Connect…"
+}
+
+test "vein trash sidebar right click opens trash menu" {
+    let event = ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: 5.0, y: 6.0, rect: ui.Rect.new(10.0, 20.0, 100.0, 30.0), mods: ui.Mods {}, time_ns: 0 }
+    let reply = trash_place_context(move event)
+    assert reply is .Send(.BlankMenu(15, 26))
+}
+
 test "vein english labels and USB drive names" {
     provide { std.sys.MemFs } {
         let s = State { english: true }

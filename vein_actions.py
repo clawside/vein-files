@@ -1,5 +1,6 @@
 """Diálogos de escritorio para Vein Files en Linux."""
 import ctypes
+import ipaddress
 import json
 import os
 import re
@@ -133,6 +134,389 @@ def usb_mount(log=None):
                 log.write("error %s (%s): %s\n" % (device, fstype, out))
     return result
 
+
+
+NET_SCHEMES = {
+    "smb": "SMB", "sftp": "SFTP", "ftp": "FTP", "dav": "WebDAV",
+    "davs": "WebDAV HTTPS", "nfs": "NFS", "afp": "AFP",
+}
+
+
+def _config_dir():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "vein-files")
+
+
+def _run_quiet(argv, timeout=4):
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout or ""
+
+
+def _uri_label(uri, label=""):
+    if label:
+        return label
+    match = re.match(r"^([a-zA-Z0-9+.-]+)://(?:[^@/]+@)?([^/?#]+)(/[^?#]*)?", uri)
+    if not match:
+        return uri
+    scheme, host, path = match.group(1).lower(), match.group(2), (match.group(3) or "").rstrip("/")
+    return "%s%s (%s)" % (host, path, NET_SCHEMES.get(scheme, scheme.upper()))
+
+
+def _net_sources():
+    """Configured SMB host names and explicit URIs from env and network.conf."""
+    hosts = []
+    uris = []
+    discover = None
+    env_hosts = os.environ.get("VEIN_NET_HOSTS") or ""
+    for item in re.split(r"[,;\n]", env_hosts):
+        item = item.strip()
+        if item:
+            hosts.append(item)
+    env_uris = os.environ.get("VEIN_NET_URIS") or ""
+    for item in re.split(r"[,;\n]", env_uris):
+        item = item.strip()
+        if not item:
+            continue
+        uri, _, label = item.partition("|")
+        uris.append((uri.strip(), label.strip()))
+    cfg = os.path.join(_config_dir(), "network.conf")
+    try:
+        with open(cfg, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip().lower(), value.strip()
+        if not value:
+            continue
+        if key == "host":
+            hosts.append(value)
+        elif key == "discover":
+            discover = value.strip().lower() not in ("0", "no", "false", "off")
+        elif key == "uri":
+            uri, _, label = value.partition("|")
+            uris.append((uri.strip(), label.strip()))
+        elif key in NET_SCHEMES:
+            if "://" in value:
+                uri, _, label = value.partition("|")
+                uris.append((uri.strip(), label.strip()))
+            elif key == "smb":
+                hosts.append(value)
+            else:
+                uri, _, label = value.partition("|")
+                uris.append((key + "://" + uri.strip(), label.strip()))
+    env_discover = os.environ.get("VEIN_NET_DISCOVER")
+    if env_discover is not None:
+        discover = env_discover.strip().lower() not in ("", "0", "no", "false", "off")
+    if discover is None:
+        discover = not (hosts or uris)
+    return hosts, uris, discover
+
+
+def _broadcast_addresses():
+    out = _run_quiet(["ip", "-4", "-o", "addr", "show", "scope", "global"], 2)
+    found = []
+    for line in out.splitlines():
+        parts = line.split()
+        if "inet" not in parts:
+            continue
+        addr = parts[parts.index("inet") + 1]
+        try:
+            iface = ipaddress.IPv4Interface(addr)
+        except ValueError:
+            continue
+        if iface.ip.is_loopback:
+            continue
+        bcast = str(iface.network.broadcast_address)
+        if bcast not in found:
+            found.append(bcast)
+    if "255.255.255.255" not in found:
+        found.append("255.255.255.255")
+    return found
+
+
+def _netbios_name(ip):
+    out = _run_quiet(["nmblookup", "-A", ip], 3)
+    for line in out.splitlines():
+        if "<00>" in line and "<ACTIVE>" in line:
+            words = line.replace("\t", " ").split()
+            if words and words[0] not in ("..__MSBROWSE__.", "WORKGROUP"):
+                return words[0]
+    return ""
+
+
+def _smb_shares(host):
+    out = _run_quiet(["smbclient", "-L", "//" + host, "-N", "-g"], 4)
+    shares = []
+    for line in out.splitlines():
+        parts = line.split("|")
+        if len(parts) >= 2 and parts[0].strip().lower() == "disk":
+            name = parts[1].strip()
+            if name and name.upper() not in ("IPC$", "PRINT$"):
+                shares.append(name)
+    return shares
+
+
+def _discovered_hosts():
+    hosts = []  # (label target, ip hint)
+    seen = set()
+
+    def add_host(name, ip=""):
+        key = (name or ip).lower()
+        if key and key not in seen:
+            seen.add(key)
+            hosts.append((name or ip, ip))
+
+    for bcast in _broadcast_addresses():
+        out = _run_quiet(["nmblookup", "-B", bcast, "*"], 3)
+        for line in out.splitlines():
+            match = re.match(r"^\s*(\d{1,3}(?:\.\d{1,3}){3})\s", line)
+            if not match:
+                continue
+            ip = match.group(1)
+            if ip in seen:
+                continue
+            add_host(_netbios_name(ip), ip)
+    return hosts
+
+
+def _avahi_services():
+    out = _run_quiet(["timeout", "0.8", "avahi-browse", "-rpt", "-at"], 2)
+    smb_hosts = []
+    entries = []
+    for line in out.splitlines():
+        if not line.startswith("="):
+            continue
+        parts = line.split(";")
+        if len(parts) < 9 or parts[2] != "IPv4":
+            continue
+        host = parts[6].rstrip(".").removesuffix(".local")
+        stype = parts[4]
+        port = parts[8]
+        if not host:
+            continue
+        if stype == "_smb._tcp":
+            smb_hosts.append(host)
+        elif stype == "_sftp-ssh._tcp":
+            uri = "sftp://" + host + (":" + port if port not in ("", "22") else "") + "/"
+            entries.append((uri, host + " (SFTP)"))
+        elif stype == "_ftp._tcp":
+            uri = "ftp://" + host + (":" + port if port not in ("", "21") else "") + "/"
+            entries.append((uri, host + " (FTP)"))
+        elif stype in ("_webdav._tcp", "_webdavs._tcp"):
+            scheme = "dav" if stype == "_webdav._tcp" else "davs"
+            uri = scheme + "://" + host + (":" + port if port not in ("", "80", "443") else "") + "/"
+            entries.append((uri, host + " (" + NET_SCHEMES[scheme] + ")"))
+    return smb_hosts, entries
+
+
+def _network_mounts():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or ("/run/user/%d" % os.getuid())
+    gvfs = os.path.join(runtime, "gvfs")
+    prefixes = ("smb-share:", "sftp:", "ftp:", "dav:", "afp:", "nfs:", "network:")
+    try:
+        names = os.listdir(gvfs)
+    except OSError:
+        return []
+    return [name for name in names if name.startswith(prefixes)]
+
+
+def net_entries():
+    """Discover network hosts/share shortcuts: config/env, NetBIOS/SMB, Avahi.
+
+    Once any network share is mounted, the shortcuts and Connect entry are hidden;
+    the mounted share is reachable from the Network place itself.
+    """
+    if _network_mounts():
+        return []
+    hosts, uris, discover = _net_sources()
+    avahi_smb, avahi_uris = [], []
+    if discover:
+        avahi_smb, avahi_uris = _avahi_services()
+        for item in _discovered_hosts():
+            hosts.append(item[0])
+        hosts.extend(avahi_smb)
+    out = []
+    seen = set()
+
+    def add(uri, label):
+        uri = uri.strip()
+        if not uri or uri.lower() in seen:
+            return
+        seen.add(uri.lower())
+        out.append((uri, _uri_label(uri, label)))
+
+    for host in hosts:
+        host = host.strip()
+        if not host:
+            continue
+        for share in _smb_shares(host):
+            add("smb://" + host + "/" + share, "%s · %s (SMB)" % (host, share))
+    for uri, label in uris:
+        add(uri, label)
+    for uri, label in avahi_uris:
+        add(uri, label)
+    return out
+
+
+def _ask_network_login(message, default_user, default_domain):
+    dlg = Gtk.Dialog(title=t("Credenciales de red", "Network credentials"))
+    dlg.add_button(t("Cancelar", "Cancel"), Gtk.ResponseType.CANCEL)
+    dlg.add_button(t("Conectar", "Connect"), Gtk.ResponseType.OK)
+    dlg.set_default_response(Gtk.ResponseType.OK)
+    grid = Gtk.Grid(column_spacing=10, row_spacing=8, margin=12)
+    user_entry = Gtk.Entry(text=default_user or "", width_chars=28)
+    domain_entry = Gtk.Entry(text=default_domain or "", width_chars=28)
+    pass_entry = Gtk.Entry(visibility=False, width_chars=28)
+    pass_entry.set_activates_default(True)
+    grid.attach(Gtk.Label(label=t("Usuario", "User")), 0, 0, 1, 1)
+    grid.attach(user_entry, 1, 0, 1, 1)
+    grid.attach(Gtk.Label(label=t("Dominio", "Domain")), 0, 1, 1, 1)
+    grid.attach(domain_entry, 1, 1, 1, 1)
+    grid.attach(Gtk.Label(label=t("Contraseña", "Password")), 0, 2, 1, 1)
+    grid.attach(pass_entry, 1, 2, 1, 1)
+    if message:
+        hint = Gtk.Label(label=message)
+        hint.set_line_wrap(True)
+        hint.set_max_width_chars(48)
+        grid.attach(hint, 0, 3, 2, 1)
+    dlg.get_content_area().add(grid)
+    dlg.show_all()
+    ok = dlg.run() == Gtk.ResponseType.OK
+    data = (user_entry.get_text(), pass_entry.get_text(), domain_entry.get_text())
+    dlg.destroy()
+    return data if ok else None
+
+
+def mount_network_uri(uri, username="", password=None, domain=""):
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", uri or ""):
+        raise ValueError(t("La dirección de red no es válida.", "The network address is invalid."))
+    file = Gio.File.new_for_uri(uri)
+    try:
+        if file.find_enclosing_mount(None) is not None:
+            return True
+    except GLib.Error:
+        pass
+    op = Gio.MountOperation()
+    supplied = {"user": username, "password": password, "domain": domain, "cancelled": False}
+
+    def ask_password(op_, message, default_user, default_domain, flags):
+        login = _ask_network_login(message, supplied["user"] or default_user, supplied["domain"] or default_domain)
+        if login is None:
+            supplied["cancelled"] = True
+            op_.reply(Gio.MountOperationResult.ABORTED)
+            return
+        user, secret, dom = login
+        op_.set_username(user)
+        op_.set_password(secret)
+        if dom:
+            op_.set_domain(dom)
+        supplied["user"], supplied["password"], supplied["domain"] = user, secret, dom
+        op_.reply(Gio.MountOperationResult.HANDLED)
+
+    op.connect("ask-password", ask_password)
+    for sig in ("ask-username", "ask-domain"):
+        try:
+            op.connect(sig, lambda op_, *args, _sig=sig: None)
+        except TypeError:
+            pass
+
+    if username:
+        op.set_username(username)
+    if domain:
+        op.set_domain(domain)
+    if password is not None:
+        op.set_password(password)
+    loop = GLib.MainLoop()
+    state = {"ok": False, "error": ""}
+
+    def done(f, result):
+        try:
+            f.mount_enclosing_volume_finish(result)
+            state["ok"] = True
+        except GLib.Error as exc:
+            msg = exc.message or ""
+            low = msg.lower()
+            if "already mounted" in low or "ya está montada" in low or "already mounted" in low:
+                state["ok"] = True
+            elif "cancel" in low or "cancelad" in low:
+                supplied["cancelled"] = True
+            else:
+                state["error"] = msg
+        loop.quit()
+
+    file.mount_enclosing_volume(Gio.MountMountFlags.NONE, op, None, done)
+    loop.run()
+    if supplied["cancelled"]:
+        return False
+    if not state["ok"]:
+        raise ValueError(state["error"] or t("No se pudo conectar al recurso de red.",
+                                             "Could not connect to the network resource."))
+    return True
+
+
+def network_dialog():
+    dlg = Gtk.Dialog(title=t("Conectar a la red · Vein Files", "Connect to network · Vein Files"))
+    dlg.add_button(t("Cancelar", "Cancel"), Gtk.ResponseType.CANCEL)
+    dlg.add_button(t("Conectar", "Connect"), Gtk.ResponseType.OK)
+    dlg.set_default_response(Gtk.ResponseType.OK)
+    grid = Gtk.Grid(column_spacing=10, row_spacing=8, margin=12)
+    proto = Gtk.ComboBoxText()
+    for scheme, name in (("smb", "SMB / Samba"), ("sftp", "SFTP / SSH"), ("ftp", "FTP"),
+                         ("dav", "WebDAV"), ("davs", "WebDAV HTTPS"), ("afp", "AFP"),
+                         ("nfs", "NFS (needs gvfs-nfs)")):
+        proto.append(scheme, "%s (%s://)" % (name, scheme))
+    proto.set_active_id("smb")
+    host = Gtk.Entry(placeholder_text="DESK", width_chars=30)
+    share = Gtk.Entry(placeholder_text=t("datos (SMB) o ruta", "share (SMB) or path"), width_chars=30)
+    user = Gtk.Entry(width_chars=30)
+    domain = Gtk.Entry(width_chars=30)
+    password = Gtk.Entry(visibility=False, width_chars=30)
+    password.set_activates_default(True)
+    rows = [
+        (t("Protocolo", "Protocol"), proto),
+        (t("Servidor", "Server"), host),
+        (t("Recurso / ruta", "Share / path"), share),
+        (t("Usuario", "User"), user),
+        (t("Dominio", "Domain"), domain),
+        (t("Contraseña", "Password"), password),
+    ]
+    for row, (name, widget) in enumerate(rows):
+        grid.attach(Gtk.Label(label=name), 0, row, 1, 1)
+        grid.attach(widget, 1, row, 1, 1)
+    dlg.get_content_area().add(grid)
+    dlg.show_all()
+    if dlg.run() != Gtk.ResponseType.OK:
+        dlg.destroy()
+        return False
+    scheme = proto.get_active_id() or "smb"
+    hostname = host.get_text().strip()
+    path = share.get_text().strip().lstrip("/")
+    username = user.get_text().strip()
+    dom = domain.get_text().strip()
+    secret = password.get_text()
+    dlg.destroy()
+    if not hostname:
+        raise ValueError(t("Escribe un servidor.", "Enter a server."))
+    if scheme == "smb" and not path:
+        raise ValueError(t("Escribe el recurso compartido, por ejemplo datos.",
+                           "Enter the share name, for example datos."))
+    authority = (username + "@" if username else "") + hostname
+    uri = scheme + "://" + authority + ("/" + path if path else "/")
+    return mount_network_uri(uri, username=username, password=(secret if secret else None), domain=dom)
+
+
+def network_action(uri):
+    if uri == "@connect":
+        return network_dialog()
+    return mount_network_uri(uri)
 
 def notify(text, detail=""):
     dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=text)
@@ -385,6 +769,8 @@ def restore_all(path):
 
 
 def perform(op, path):
+    if op == "network":
+        return network_action(path)
     if not os.path.isabs(path) or not os.path.basename(path) or not os.path.lexists(path):
         raise ValueError(t("El elemento ya no está disponible.", "This item is no longer available."))
     item = Gio.File.new_for_path(path)
@@ -451,6 +837,10 @@ def perform(op, path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "net-list":
+        for uri, label in net_entries():
+            print(uri + "\t" + label)
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "usb-mount":
         outcome = usb_mount()
         for point in outcome["mounted"]:

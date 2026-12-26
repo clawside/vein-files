@@ -1,6 +1,6 @@
 namespace vein
 
-@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset }
+@derive(Copy, Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset }
 struct State {
     path: str = "/"
     rows: Vec<std.sys.DirEntry> = []
@@ -11,6 +11,8 @@ struct State {
     trash: str = ""
     english: bool = false
     blank_menu: bool = false
+    nets: Vec<str> = []
+    net_labels: Vec<str> = []
     back: Vec<str> = []
     forward: Vec<str> = []
     list: bool = false
@@ -123,6 +125,7 @@ fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
             s.mx = x.to_f32()
             s.my = y.to_f32()
         }
+        .Net(_) => ()
         .Pick(i, ctrl, shift) => {
             if i < s.rows.len() {
                 let name = s.rows[i].name.clone()
@@ -221,6 +224,7 @@ pub fn main() -> u8 {
         desktop(mut s, home, config, data, std.path.join("/run/media", user), std.path.join(runtime, "gvfs"))
         let usb_ok = usb_mount()
         refresh_usb(mut s)
+        refresh_net(mut s)
         let args = std.os.args()
         if args.len() > 0u64 {
             let arg = args[0].clone()
@@ -269,6 +273,8 @@ fn update(mut app: App, msg: Msg) needs { std.sys.Fs } {
             tab.labels = app.tabs[ix].labels.clone()
             tab.media = app.tabs[ix].media.clone()
             tab.trash = app.tabs[ix].trash.clone()
+            tab.nets = app.tabs[ix].nets.clone()
+            tab.net_labels = app.tabs[ix].net_labels.clone()
             tab.english = app.tabs[ix].english
             tab.list = app.tabs[ix].list
             load(mut tab, app.tabs[ix].path, app.tabs[ix].hidden)
@@ -300,9 +306,23 @@ fn on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
             app.tabs[i].menu = true
             action(mut app.tabs[i], 0)
         } else { update(mut app, msg) }
+    } else if msg is .Net(k) {
+        let ix = app.active
+        if k < app.tabs[ix].nets.len() {
+            let uri = app.tabs[ix].nets[k].clone()
+            if net_mount(uri) {
+                for t in 0..app.tabs.len() { refresh_net(mut app.tabs[t]) }
+                let net_place = app.tabs[app.active].places.len() - 2u64
+                update(mut app, .Place(net_place))
+            }
+        }
+        return move cmds
     } else if msg is .Refresh {
         let mounted = usb_mount()
-        for t in 0..app.tabs.len() { refresh_usb(mut app.tabs[t]) }
+        for t in 0..app.tabs.len() {
+            refresh_usb(mut app.tabs[t])
+            refresh_net(mut app.tabs[t])
+        }
         update(mut app, msg)
         if !mounted { let ai = app.active; let english = app.tabs[ai].english; app.tabs[ai].notice = txt(english, "No se pudo montar un USB. Revisa udisks2 y udisksctl.", "Could not mount a USB drive. Check udisks2 and udisksctl.") }
     } else { update(mut app, msg) }

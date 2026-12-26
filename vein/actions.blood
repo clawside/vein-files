@@ -24,6 +24,15 @@ fn blank_context(trash: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
     .Pass
 }
 
+fn trash_place_context(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Right, .. } {
+        let x = (e.rect.x + e.x).to_u32()
+        let y = (e.rect.y + e.y).to_u32()
+        return .Send(.BlankMenu(x, y))
+    }
+    .Pass
+}
+
 fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
     if code == 5 { s.menu = false; s.blank_menu = false; return }
     if !s.menu { return }
@@ -57,6 +66,63 @@ fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
+
+fn apply_net_lines(mut s: State, out: str) {
+    let uris: Vec<str> = []
+    let labels: Vec<str> = []
+    for raw in std.text.split(out, "\n") {
+        let line = raw.trim()
+        if line == "" { continue }
+        let parts = std.text.split(line, "\t")
+        if parts.len() >= 2u64 {
+            let uri = parts[0].trim().clone()
+            let label = parts[1].trim().clone()
+            if uri != "" {
+                uris.push(uri)
+                labels.push(label)
+            }
+        }
+    }
+    if uris.len() > 0u64 {
+        uris.push("@connect")
+        labels.push(txt(s.english, "Conectar…", "Connect…"))
+    }
+    s.nets = move uris
+    s.net_labels = move labels
+}
+
+fn refresh_net(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let base = std.path.parent(exe) ?? ""
+    if base == "" {
+        apply_net_lines(mut s, "")
+        return
+    }
+    let cmd = std.sys.command("/usr/bin/python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
+    std.sys.arg(mut cmd, "net-list")
+    let output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => { apply_net_lines(mut s, ""); return }
+    }
+    if output.status is std.sys.Exit.Code { code: 0 } { apply_net_lines(mut s, output.stdout.clone()) }
+    else { apply_net_lines(mut s, "") }
+}
+
+fn net_mount(uri: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let base = std.path.parent(exe) ?? ""
+    if base == "" { return false }
+    let cmd = std.sys.command("/usr/bin/python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
+    std.sys.arg(mut cmd, "network")
+    std.sys.arg(mut cmd, uri)
+    let output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => return false
+    }
+    output.status is std.sys.Exit.Code { code: 0 }
+}
 
 fn usb_mount() -> bool needs { std.sys.Fs, std.sys.Process } {
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
