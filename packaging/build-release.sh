@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-ver=0.5.0
+ver=0.6.0
 wgpu_version=29.0.1.1
 wgpu_sha256=be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c
 wgpu_lib=/usr/local/lib/libwgpu_native.so
@@ -114,7 +114,7 @@ Terminal=false
 Categories=Utility;
 MimeType=inode/directory;application/vnd.appimage;
 StartupNotify=true
-X-AppImage-Version=0.5.0-pre-alpha
+X-AppImage-Version=0.6.0-pre-alpha
 EOF
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh

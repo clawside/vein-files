@@ -3,7 +3,7 @@
 <img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
-[![VERSION](https://img.shields.io/badge/VERSION-0.5.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha)
+[![VERSION](https://img.shields.io/badge/VERSION-0.6.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PRE--ALPHA-DC1F3A?style=flat-square&labelColor=1b1d21)
@@ -17,9 +17,18 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing—the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates—plus this cycle's Trash, archive, mount and Matugen hardening and a performance pass (async I/O, virtualized views, event-driven refresh). Prebuilt testing packages for this pre-alpha are on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha); those binaries predate the latest performance pass until re-uploaded after validation. The earlier v0.4.0 builds remain available. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
+> **0.6.0-pre-alpha** is the current development cycle: stability and concurrency hardening (bounded queues, non-blocking partial writes, budgeted response processing, worker shutdown without deadlock, separate local and network/service workers), real file management (copy/cut/paste, duplicate, move, new folder/file, multi-selection, properties, eject, bookmarks, async search, sorting), a persistent FreeDesktop thumbnail cache with configurable limits, and local validation/release scripts with no GitHub Actions dependency. Prebuilt testing packages are attached to the [v0.6.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha); validate them against your desktop before relying on this pre-alpha for irreplaceable files. Earlier v0.5.0 and v0.4.0 builds remain available.
 
-## What's new in 0.5.0 pre-alpha
+## What's new in 0.6.0 pre-alpha
+
+- **Concurrency and stability.** Bounded request queue with non-blocking partial writes; response processing is capped per frame; the local file worker and a separate network/service worker isolate slow SMB discovery and helper dialogs from browsing. Worker EOF/errors release the UI into a basic-mode notice instead of hanging; folder loads are generation-checked, stale results are discarded, and closing a tab cancels its queued thumbnails/previews. App shutdown sends EOF, drains both result pipes and joins the workers (with a hard timeout) instead of deadlocking on a full pipe.
+- **File operations (real, secure helper backend).** Copy, cut, paste, duplicate, move, new folder, new file, rename, multi-selection, bulk copy/cut, trash/restore, permanent delete, properties and eject. Copy/move/duplicate/new create are queued as jobs in the service worker; the UI shows per-file bytes/speed/ETA and a Cancel button (the helper checks a cancel flag and removes partial temporary files). Conflicts ask with **Replace / Skip / Keep both / Cancel** in a themed modal. Cross-filesystem moves copy to a temp name, verify, commit atomically and only then remove the source. Security validation covers path traversal, symlinks, self-copy, root targets, no-follow opens, atomic temp commits and non-silent overwrite.
+- **Navigation.** Async cancelable search over subfolders with a toolbar field and live result list (capped at 500, depth 8, skips symlinks and unreadable folders); sort by name, size, type or date (toggle direction); persistent bookmarks in `~/.config/vein-files/bookmarks`; per-tab history; keyboard selection/navigation and shortcuts (`Ctrl+C/X/V`, `Ctrl+D` duplicate, `Ctrl+Shift+N` folder, `Ctrl+Alt+N` file, `F2`, `Delete`, `↑/↓`).
+- **Dialogs and themes.** New themed modals for new folder/file, properties, conflicts and operation progress; all colors come from the active Matugen palette and both light/dark themes are supported.
+- **Persistent thumbnail cache.** Standard thumbnails are written to `$XDG_CACHE_HOME/thumbnails/normal/<md5(uri)>.png` with `Thumb::URI` and `Thumb::MTime` text chunks and validated on read; stale files are ignored without affecting the view. Per-tab memory entries and disk cache limits are configurable in `~/.config/vein-files/cache.conf` (`memory_entries`, `thumbnail_files`, `thumbnail_disk_mb`). Old cache files are pruned to the limits. An explicit `VEIN_GPU=nvidia|intel|amd|off` (or `gpu=` in `cache.conf`) overrides the default integrated-GPU selection; user `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` are always respected.
+- **Local validation and release scripts.** `scripts/check.sh`, `scripts/test.sh`, `scripts/benchmark.sh` and `scripts/release.sh` run entirely locally with pinned Blood/wgpu/appimagetool versions and SHA-256 verification; GitHub Actions is not used because the account's Actions are suspended. The benchmark harness and raw result JSON files live under `tools/bench/`.
+
+
 
 - **Graphite interface with one red vein.** A new palette, a single red accent marking the active tab, place and selected file, a compact 232 px Places sidebar, 284 px preview pane and a quieter file grid. Rounded line icons cover the sidebar, toolbar, header, folders and files.
 - **Browser-style address bar and history.** The toolbar path is an editable field that accepts absolute paths, `~`, `~/folder` and folders relative to the current directory. Back and forward chevrons live in the header next to the logo; each tab keeps its folder, list/grid mode, scroll position and history.
@@ -62,15 +71,15 @@ Press **Enter** to navigate. The field selects all its text with **Ctrl+A** and 
 
 ## Quick start
 
-Prebuilt **testing** binaries for Linux are available on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha):
+Prebuilt **testing** binaries for Linux are available on the [v0.6.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha):
 
 | Package | Install / run |
 | --- | --- |
-| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.5.0-1.fc44.x86_64.rpm` |
-| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.5.0-1_amd64.deb` |
-| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.5.0-x86_64.AppImage && ./vein-files-0.5.0-x86_64.AppImage` |
+| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.6.0-1.fc44.x86_64.rpm` |
+| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.6.0-1_amd64.deb` |
+| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.6.0-x86_64.AppImage && ./vein-files-0.6.0-x86_64.AppImage` |
 
-These are early pre-alpha testing builds (AppImage metadata reports `0.5.0-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
+These are early pre-alpha testing builds (AppImage metadata reports `0.6.0-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
@@ -102,16 +111,31 @@ To reopen the app from the project folder, run `./vein-files`.
 ## Testing
 
 ```bash
-bash test.sh                  # Blood: check, 27 tests, build
-/usr/bin/python3 test_actions.py  # Python helper: 19 tests
+bash scripts/check.sh         # pinned Blood check + Python compile + bash -n; report in reports/
+bash scripts/test.sh          # Blood 42 tests + Python helper 32 tests; report in reports/
+bash scripts/benchmark.sh      # optional benchmark (needs Fedora/Hyprland; see tools/bench/README.md)
 ```
 
-- **Blood:** 27/27 tests pass, and the binary builds. `test.sh` fetches the pinned Blood revision, runs `blood check`, `blood test -k 'vein '` and `blood build`. New regressions cover bounded virtualization windows, wheel scrolling through the virtual list, visible-priority thumbnail requests, stale-entry cancellation/generation, and bounded eviction without dropping the current item.
-- **Python helper:** 19/19 tests pass. Dialog responses are simulated, so the suite runs without a display and covers rename, Trash restore/authorization/cross-device copy, archive validation, AppImage inspection, ISO failure cleanup, timeouts and network configuration.
-- **Runtime checks:** live inotify refresh of a folder, Matugen palette replacement/restoration, image preview, 50,000-entry navigation, thumbnail scrolling, and that the discrete NVIDIA GPU is never opened (`/proc/<pid>/fd` has no `nvidia*` descriptors).
-- **CI:** GitHub Actions runs both suites on pushes and pull requests.
+- **Blood:** 42/42 tests pass, and the binary builds. Regressions cover bounded virtualization, wheel scrolling, thumbnail priority/eviction, worker cancellation/generation, bounded queues, partial non-blocking writes, worker disconnect recovery, tab-close cancellation, sidebar place identities, sorting, bookmarks, modal rendering, operation job state, and persistent thumbnail cache metadata/invalidation/limits.
+- **Python helper:** 32/32 tests pass. Headless tests cover rename, Trash/restore/authorization/cross-device restore, archives, AppImage inspection, ISO cleanup, timeouts, network configuration, secure copy/move/duplicate/mkdir/touch, traversal/symlink/self-copy/root rejection, conflict policies, cancellation cleanup, properties, search, eject, and progress/cancel flags.
+- **No GitHub Actions:** the former workflow file was removed; all validation runs through `scripts/*.sh` locally.
+- **Runtime checks:** live inotify refresh, Matugen palette replacement/restoration, image preview, 50,000-entry navigation, virtualized thumbnail loading, no NVIDIA file descriptors, and helper CLI copy/progress/cancel flows.
 
-## Measured performance (0.5.0 pre-alpha)
+## Measured performance (0.6.0 pre-alpha)
+
+Final 0.6.0 build measured with the same harness, workspace, data and three-sample median protocol (raw JSON: `tools/bench/results/results-v0.6.0-startup.json` and `results-v0.6.0-tabs.json`):
+
+| Case | Mode | Map (s) | Settle (s) | RSS (MiB) | Idle CPU (%) |
+|---|---:|---:|---:|---:|---:|
+| txt-100 | cold / warm | 0.127 / 0.125 | 1.191 / 1.186 | 87.86 / 88.04 | 0.0 / 0.0 |
+| txt-1000 | cold / warm | 0.128 / 0.128 | 1.191 / 1.190 | 88.70 / 88.70 | 0.0 / 0.0 |
+| txt-10000 | cold / warm | 0.128 / 0.128 | 1.190 / 1.191 | 88.93 / 88.85 | 0.0 / 0.0 |
+| txt-50000 | cold / warm | 0.124 / 0.127 | 1.294 / 1.438 | 90.63 / 90.52 | 0.0 / 0.0 |
+| images | cold / warm | 0.127 / 0.126 | 1.790 / 1.339 | 91.98 / 91.28 | 0.0 / 0.0 |
+
+The 50,000-file case holds the ~90 MiB target and 0.0% idle CPU. Ten repeated tab open/close cycles in txt-1000 stayed at 90,680 KiB both open and close (no leak), map 0.123 s, settle 1.133 s, median open/close visual change 150.7/198.7 ms, total wall 21.5 s. Compared with v0.5.0, startup/CPU/RSS are essentially unchanged (small directories ~+1 MiB from the extra worker/cache state), while the image case takes ~0.3–0.4 s longer to settle because thumbnails are now persisted as validated PNGs on first use. Thunar remains lighter on RSS (~53–60 MiB for text/images) but Vein keeps its faster map/settle and lower memory than the historical baseline.
+
+### Historical 0.5.0 pre-alpha measurements
 
 Harness: `bench.py` on the Fedora 44 / Hyprland laptop (i7-12700H, 16 GB, RTX 3060 Laptop + Intel Iris Xe, 1920×1080 workspace 5, window 1896×1010). Directories: `/home/clawside/bench-data` with plain `.txt` folders (100/1,000/10,000/50,000 files) and an `images` folder (800 PNG/JPEG, 15.7 MiB). Three samples per cell (median); cold evicts file pages with `posix_fadvise(DONTNEED)`, warm uses page cache; `map` is fork/exec→window mapped, `settle` requires RSS stable ≥1 s and CPU ≤30%, then 5 s idle measurement. Desktop background load was shared and is recorded in the raw JSON.
 
@@ -137,7 +161,8 @@ Tab cycles (10× open/close in a 1,000-file folder): Vein map 4.52 s → 0.20 s,
 - **Cancellation.** Each tab has a generation counter. Folder changes increment it and send `CANCEL tab gen`; the worker drops queued work for older generations, results are validated against generation/request IDs on arrival, and at most four thumbnail requests and one preview request are in flight (preview selections coalesce to the latest choice).
 - **GPU wake avoidance.** The window host creates its Vulkan instance once and wgpu otherwise selects among all adapters. Before opening the window, `configure_gpu_env` reads `/sys/class/drm/renderD*/device/vendor` and, when an Intel/AMD integrated adapter is present, sets `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` and `__EGL_VENDOR_LIBRARY_FILENAMES` (Mesa EGL) using a small `setenv` FFI declaration already permitted by the package (`ffi.symbols`). This keeps the NVIDIA driver libraries and `/dev/nvidia*` out of the process (measured RSS 160 → 91 MiB on the same images case). On systems without an integrated GPU the environment is left untouched.
 - **Optional network discovery.** SMB/NetBIOS discovery takes ~4 s (`net-list`). Running it synchronously used to delay first paint by ~4.4 s; it now runs in the worker only when Network is opened, Reload is pressed, or a GVfs event occurs, while **Connect…** is available from the start.
-- **Thumbnail cache.** Per-tab cache is 512 entries (release bounded), round-robin eviction skips the item being inserted, `thumb_pending`/`thumb_failed` prevent duplicate or retry loops, and folder changes/reloads release textures and clear caches.
+- **Thumbnail cache.** Per-tab memory cache defaults to 512 entries (configurable via `memory_entries`), round-robin eviction skips the item being inserted, `thumb_pending`/`thumb_failed` prevent duplicate or retry loops, and folder changes/reloads release textures and clear caches. Persisted PNG thumbnails live under `$XDG_CACHE_HOME/thumbnails/normal` with `Thumb::URI`/`Thumb::MTime` chunks; `thumbnail_files`/`thumbnail_disk_mb` bound the disk cache and old entries are pruned.
+- **Separate local and service workers.** Two worker threads share the same raw-pipe protocol: the local worker handles LIST/THUMB/PREVIEW/SEARCH/CANCEL, while the service worker runs slow network discovery, mounts and helper jobs (copy/move/duplicate/properties/actions), so an SMB scan or a dialog never blocks folder navigation. Responses are budgeted per wake/frame; request queues are byte/line bounded and auxiliary requests are dropped under backpressure with pending-state cleanup.
 
 ## First walkthrough
 
@@ -218,7 +243,7 @@ Selecting an image or text file opens the preview pane on the right; image files
 - **Thumbnail cap and release.** Each tab keeps at most **512** thumbnails; eviction is round-robin and skip-protected, and filesystem changes invalidate the cache. Changing folder releases that tab's old thumbnails; closing a tab releases its thumbnails and clears its preview image. Graphics uploads are released through `WindowHost.release_image` on replacement, folder change and tab close.
 - **Text files** (`.txt`, `.md`, `.log`, `.csv`, `.json`, `.toml`, `.yaml`, `.ini`, `.conf`, `.xml`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`, `.c`, `.h`, `.cpp`, `.rs`, `.blood`, `.sql`, `Makefile`, `README`, `LICENSE`) are shown as scrollable, wrapped text with a line count.
 - Unsupported, empty or unreadable files show an inline message instead of breaking the preview. Image preview and thumbnail reads are bounded at 32 MiB and text previews at 256 KiB, so oversized files are skipped instead of freezing the window.
-- Thumbnails are temporary GPU images owned by the active folder, with no on-disk cache.
+- Thumbnails are GPU images owned by the active folder plus a persistent FreeDesktop cache validated by `Thumb::URI`/`Thumb::MTime`; invalid or unreadable cache files are ignored.
 
 ### Archives, ISOs and AppImages
 
@@ -231,9 +256,10 @@ Selecting an image or text file opens the preview pane on the right; image files
 
 ## Roadmap / not yet implemented
 
-- Copy, cut, paste and undo.
-- Bookmarks, saved locations, and file search.
-- Eject/unmount controls for USB drives and network shares; devices are mounted, and unplug detection refreshes places.
+- Drag-and-drop (internal and from external applications), path autocomplete, and safe undo for copy/move.
+- Aggregate operation progress across queued jobs and speed/ETA for directory copies; currently each file reports its own progress and queued jobs run serially with a visible status.
+- Bookmark removal UI, and separate conflict choices for "skip all"/"apply to all" in multi-file conflicts.
+- Remove/rename bookmark management; multi-item Trash/Delete currently queues one confirmation/action per item through the existing helper dialogs.
 
 ## Reporting an issue
 

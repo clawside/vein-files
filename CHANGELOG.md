@@ -1,0 +1,33 @@
+# Changelog
+
+## 0.6.0-pre-alpha — 2026-12-27
+
+### Stability and concurrency
+- Bounded UI→worker request queues with non-blocking partial writes and per-frame response budgets.
+- Separate local (list/thumbnail/preview/search) and service (network/mount/helper) Blood workers; worker EOF/errors release the UI instead of hanging.
+- Deadlock-free shutdown: signal EOF, drain both result pipes, join with a bounded wait; stale navigation results discarded by generation/request IDs; tab close cancels its work.
+- Sidebar places use semantic kinds (`place_kinds`), fixing Network/Trash and device positions when USB/phones are inserted or removed.
+
+### File management and navigation
+- Copy, cut, paste, move (cross-filesystem copy-verify-temp-commit then remove source), duplicate, new folder, new file, multi-selection, properties, eject.
+- Persistent custom bookmarks (`~/.config/vein-files/bookmarks`), async cancelable recursive search (depth 8, 500 results), sorting by name/size/type/date with direction toggle.
+- Operation progress with bytes/speed/ETA and cancellation; conflict modal (Replace / Skip / Keep both / Cancel); themed new-folder/file, conflict and properties modals; keyboard shortcuts.
+
+### Security and integrity
+- New secure helper operations with path validation, no-follow source opens, traversal/self-copy/root rejection, symlink-safe atomic temp commits, no silent overwrite, conflict RC 4, cancellation cleanup and bounded search.
+- Existing Trash, archive, ISO and read-only AppImage protections retained.
+
+### Performance
+- Persistent FreeDesktop thumbnail cache (`$XDG_CACHE_HOME/thumbnails/normal/<md5(uri)>.png`) with `Thumb::URI`/`Thumb::MTime` validation and configurable limits (`memory_entries`, `thumbnail_files`, `thumbnail_disk_mb` in `~/.config/vein-files/cache.conf`); prunes old files.
+- Explicit GPU preference via `VEIN_GPU` or `cache.conf` `gpu=` while keeping integrated GPU default and respecting `VK_*` user settings.
+- Measured with `tools/bench/bench.py`: map 0.12–0.13 s, settle 1.19–1.79 s, RSS 87.9–92.0 MiB, idle CPU 0.0% across 100–50,000 files and images (3-sample medians; raw JSON in `tools/bench/results/`). 10 tab cycles: 90,680 KiB open and close (no growth), 1.13 s settle.
+
+### Build and tests
+- Local scripts: `scripts/check.sh`, `scripts/test.sh`, `scripts/benchmark.sh`, `scripts/release.sh`; pinned Blood 0.0.23 / wgpu-native / appimagetool with SHA-256 verification. GitHub Actions workflow removed (account Actions suspended).
+- Blood 42/42 tests; Python helper 32/32 tests; benchmark harness and raw results vendored under `tools/bench/`.
+
+### Known limitations
+- Drag-and-drop, path autocomplete, undo, aggregate multi-job progress/queue UI, bookmark removal UI and skip-all conflict policies are not implemented yet; multi-item Trash/Delete queues per-item helper dialogs.
+
+## 0.5.0-pre-alpha
+- Graphite UI, native thumbnails and preview, editable address bar, inotify-driven places/Matugen, integrated GPU selection, async worker/virtualized views, security hardening for Trash/archives/AppImage/ISO.
