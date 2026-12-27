@@ -113,7 +113,7 @@ bash test.sh                  # Blood: check, 27 tests, build
 
 ## Measured performance (0.5.0 pre-alpha)
 
-Harness: `bench.py` on the Fedora 44 / Hyprland laptop (i7-12700H, 16 GB, RTX 3060 Laptop + Intel Iris Xe, 1920×1080 workspace 5, window 1896×1010). Directories: `/home/clawside/bench-data` with plain `.txt` folders (100/1,000/10,000/50,000 files) and an `images` folder (800 PNG/JPEG, 15.7 MiB). Three samples per cell (median; two for the Thunar 50,000 warm baseline); cold evicts file pages with `posix_fadvise(DONTNEED)`, warm uses page cache; `map` is fork/exec→window mapped, `settle` requires RSS stable ≥1 s and CPU ≤30%, then 5 s idle measurement. Desktop background load was shared and is recorded in the raw JSON.
+Harness: `bench.py` on the Fedora 44 / Hyprland laptop (i7-12700H, 16 GB, RTX 3060 Laptop + Intel Iris Xe, 1920×1080 workspace 5, window 1896×1010). Directories: `/home/clawside/bench-data` with plain `.txt` folders (100/1,000/10,000/50,000 files) and an `images` folder (800 PNG/JPEG, 15.7 MiB). Three samples per cell (median); cold evicts file pages with `posix_fadvise(DONTNEED)`, warm uses page cache; `map` is fork/exec→window mapped, `settle` requires RSS stable ≥1 s and CPU ≤30%, then 5 s idle measurement. Desktop background load was shared and is recorded in the raw JSON.
 
 | Case | Mode | Vein before map | Vein after map | Thunar map | Vein before RSS | Vein after RSS | Thunar RSS | Vein before idle CPU | Vein after idle CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -123,7 +123,7 @@ Harness: `bench.py` on the Fedora 44 / Hyprland laptop (i7-12700H, 16 GB, RTX 30
 | txt-1000 | warm | 4.463 s | 0.129 s | 0.318 s | 165.05 MiB | 87.20 MiB | 55.30 MiB | 1.0% | 0.0% |
 | txt-10000 | cold | 4.537 s | 0.099 s | 0.283 s | 277.64 MiB | 87.77 MiB | 83.55 MiB | 7.8% | 0.0% |
 | txt-10000 | warm | 4.525 s | 0.129 s | 0.245 s | 277.64 MiB | 87.74 MiB | 83.29 MiB | 7.0% | 0.0% |
-| txt-50000 | cold | 4.876 s | 0.125 s | 0.274 s | 769.08 MiB | 89.05 MiB | 208.35 MiB | 34.6% | 0.0% |
+| txt-50000 | cold | 4.876 s | 0.125 s | 0.285 s | 769.08 MiB | 89.05 MiB | 208.40 MiB | 34.6% | 0.0% |
 | txt-50000 | warm | 4.868 s | 0.100 s | 0.246 s | 760.63 MiB | 89.08 MiB | 208.55 MiB | 35.2% | 0.0% |
 | images | cold | 4.454 s | 0.129 s | 0.277 s | 165.35 MiB | 91.34 MiB | 59.55 MiB | 35.6% | 0.0% |
 | images | warm | 4.445 s | 0.126 s | 0.275 s | 165.66 MiB | 91.18 MiB | 59.58 MiB | 36.8% | 0.2% |
