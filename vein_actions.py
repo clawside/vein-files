@@ -1440,6 +1440,7 @@ def _copy_tree_to(dir_fd, name, src_path, topdir):
         manifest = {}
         _copy_node(pfd, base, dir_fd, name, _NullProgress(), manifest, "", st.st_dev)
         _verify_node(pfd, base, dir_fd, name, manifest)
+        return manifest
     finally:
         os.close(pfd)
 
@@ -1519,7 +1520,7 @@ def _restore_one(path):
                 while _lexists_at(dest_fd, tmp):
                     tmp = _temp_name("restore")
                 try:
-                    _copy_tree_to(dest_fd, tmp, os.path.join(files, name), topdir)
+                    manifest = _copy_tree_to(dest_fd, tmp, os.path.join(files, name), topdir)
                     _renameat2(tmp, dest_name, dest_fd, dest_fd)
                     _fsync_dir(dest_fd)
                 except Exception:
@@ -1528,8 +1529,13 @@ def _restore_one(path):
                     except Exception:
                         pass
                     raise
-                _remove_entry_at(src_fd, name)
-                _fsync_dir(src_fd)
+                try:
+                    _delete_source_verified(src_fd, name, manifest)
+                except CancelledError:
+                    raise
+                except Exception as exc:
+                    raise ValueError(t("El archivo se copió a %s, pero no se pudo retirar de la Papelera con seguridad; se conserva el elemento y su información de papelera. %s",
+                                       "The file was copied to %s, but could not be safely removed from Trash; the item and its trash info are kept. %s") % (dest, exc)) from exc
         finally:
             os.close(dest_fd)
     finally:
@@ -1903,48 +1909,6 @@ def _unique_name_at(dir_fd, name, style):
 
 def _temp_name(kind):
     return ".vein-%s-%d-%s" % (kind, os.getpid(), secrets.token_hex(8))
-
-
-def _stale_temp_pid(name):
-    for prefix in (".vein-copy-", ".vein-move-", ".vein-restore-"):
-        if name.startswith(prefix):
-            rest = name[len(prefix):]
-            head = rest.split("-", 1)[0]
-            if head.isdigit():
-                return int(head)
-            return None
-    return None
-
-
-def _cleanup_stale_temps(parent_fd):
-    """Remove hidden temporary entries left by dead Vein helper processes.
-
-    Backups (`.vein-backup-*`) are intentionally kept: they may contain the
-    only remaining copy of an overwritten user file after an interruption.
-    """
-    try:
-        names = os.listdir(parent_fd)
-    except OSError:
-        return
-    for name in names:
-        pid = _stale_temp_pid(name)
-        if pid is None or pid == os.getpid():
-            continue
-        alive = True
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            alive = False
-        except PermissionError:
-            alive = True
-        except OSError:
-            alive = True
-        if alive:
-            continue
-        try:
-            _remove_entry_at(parent_fd, name)
-        except (OSError, ValueError):
-            pass
 
 
 def _fsync_dir(fd):
@@ -2559,6 +2523,17 @@ def _preflight(sources, dst_real, dst_fd, conflict, kind, out):
                           "st": st, "entry": os.path.normpath(os.path.join(parent_real, name)),
                           "target": os.path.normpath(os.path.join(dst_real, name))})
     _validate_target_relations(dst_fd, dst_real, raw_items)
+    name_counts = {}
+    for it in raw_items:
+        name_counts[it["name"]] = name_counts.get(it["name"], 0) + 1
+    dup_targets = []
+    seen_dup = set()
+    for it in raw_items:
+        if name_counts[it["name"]] > 1 and it["name"] not in seen_dup:
+            seen_dup.add(it["name"])
+            dup_targets.append(it["target"])
+    if dup_targets:
+        raise ConflictError(dup_targets)
     items = []
     conflicts = []
     planned = set()
@@ -2612,17 +2587,15 @@ def copy_paths(sources, dest_dir, conflict=None, out=None):
     _check_cancel()
     dst_real, dst_fd = _resolve_dest_dir(dest_dir)
     try:
-        _cleanup_stale_temps(dst_fd)
         items = _preflight(sources, dst_real, dst_fd, conflict, "copy", stream)
         results = []
-        result_lines = []
         for item in items:
             _check_cancel()
             name = item["name"]
             target = item["target"]
             effective = item["effective"]
             if effective == "skip" and _lexists_at(dst_fd, name):
-                result_lines.append("SKIPPED " + target)
+                _emit(stream, "SKIPPED " + target)
                 results.append(("skipped", target))
                 continue
             src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
@@ -2641,21 +2614,19 @@ def copy_paths(sources, dest_dir, conflict=None, out=None):
                     if final_name is None:
                         _remove_temp(dst_fd, tmp)
                         tmp = None
-                        result_lines.append("SKIPPED " + target)
+                        _emit(stream, "SKIPPED " + target)
                         results.append(("skipped", target))
                         continue
                     tmp = None
                     moved = True
                     final_target = os.path.join(dst_real, final_name)
-                    result_lines.append("COPIED " + final_target)
+                    _emit(stream, "COPIED " + final_target)
                     results.append(("copied", final_target))
                 finally:
                     if not moved and tmp is not None:
                         _remove_temp(dst_fd, tmp)
             finally:
                 os.close(src_fd)
-        for line in result_lines:
-            _emit(stream, line)
         return results
     finally:
         os.close(dst_fd)
@@ -2822,17 +2793,15 @@ def move_paths(sources, dest_dir, conflict=None, out=None):
     _check_cancel()
     dst_real, dst_fd = _resolve_dest_dir(dest_dir)
     try:
-        _cleanup_stale_temps(dst_fd)
         items = _preflight(sources, dst_real, dst_fd, conflict, "move", stream)
         results = []
-        result_lines = []
         for item in items:
             _check_cancel()
             name = item["name"]
             target = item["target"]
             effective = item["effective"]
             if effective == "skip" and _lexists_at(dst_fd, name):
-                result_lines.append("SKIPPED " + target)
+                _emit(stream, "SKIPPED " + target)
                 results.append(("skipped", target))
                 continue
             src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
@@ -2855,16 +2824,14 @@ def move_paths(sources, dest_dir, conflict=None, out=None):
                     final_name = _move_cross_fs(src_fd, src_name, dst_fd, dst_real,
                                                 name, effective, target, stream)
                 if final_name is None:
-                    result_lines.append("SKIPPED " + target)
+                    _emit(stream, "SKIPPED " + target)
                     results.append(("skipped", target))
                     continue
                 final_target = os.path.join(dst_real, final_name)
-                result_lines.append("MOVED " + final_target)
+                _emit(stream, "MOVED " + final_target)
                 results.append(("moved", final_target))
             finally:
                 os.close(src_fd)
-        for line in result_lines:
-            _emit(stream, line)
         return results
     finally:
         os.close(dst_fd)
@@ -2883,7 +2850,6 @@ def duplicate_path(path, out=None):
             raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
         if _is_mountpoint_path(abs_src) or (stat.S_ISDIR(st.st_mode) and _tree_has_mount(parent_fd, name)):
             raise ValueError(t("No se duplica un punto de montaje.", "Refusing to duplicate a mount point."))
-        _cleanup_stale_temps(parent_fd)
         target_name = _unique_name_at(parent_fd, name, "copy")
         target = os.path.join(parent_real, target_name)
         total = _measure_at(parent_fd, name)

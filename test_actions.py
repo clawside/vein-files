@@ -1565,12 +1565,14 @@ class Actions(TestCase):
         self.assertEqual([p.name for p in dst.iterdir()], [])
         self.assertTrue((src / "a.txt").exists())
 
-    def test_stale_temp_recovery_only_removes_dead_own_temps(self):
+    def test_stale_named_files_are_preserved_not_deleted_by_name_or_pid(self):
         base = self._fresh("stale-temps")
         dst = base / "dst"
         dst.mkdir()
         stale = dst / ".vein-copy-999999-deadbeef"
         stale.write_text("parcial", encoding="utf-8")
+        foreign = dst / ".vein-move-1-ajeno"
+        foreign.write_text("contenido ajeno", encoding="utf-8")
         live = dst / (".vein-copy-%d-live" % os.getpid())
         live.write_text("activo", encoding="utf-8")
         backup = dst / ".vein-backup-999999-deadbeef"
@@ -1579,11 +1581,14 @@ class Actions(TestCase):
         src = base / "src.txt"
         src.write_text("nuevo", encoding="utf-8")
         ui.copy_paths([str(src)], str(dst), out=io.StringIO())
-        self.assertFalse(stale.exists())
+        self.assertTrue(stale.exists(), "files matching temp names must never be auto-deleted")
+        self.assertEqual(stale.read_text(encoding="utf-8"), "parcial")
+        self.assertTrue(foreign.exists())
+        self.assertEqual(foreign.read_text(encoding="utf-8"), "contenido ajeno")
         self.assertTrue(live.exists())
         self.assertTrue((backup / "old.txt").exists(), "backups must be kept for recovery")
+        self.assertEqual((backup / "old.txt").read_text(encoding="utf-8"), "anterior")
         self.assertTrue((dst / "src.txt").exists())
-        live.unlink()
 
 
 
@@ -1632,7 +1637,7 @@ class Actions(TestCase):
         self.assertTrue((locked / "child.txt").exists())
 
 
-    def test_multi_source_partial_failure_never_reports_success(self):
+    def test_multi_source_partial_failure_reports_completed_and_omits_failed(self):
         base = self._fresh("partial-failure")
         src = base / "src"
         dst = base / "dst"
@@ -1655,8 +1660,155 @@ class Actions(TestCase):
         with patch.object(ui, "_fsync_file", side_effect=failing_fsync):
             with self.assertRaises(ValueError):
                 ui.copy_paths([str(a), str(b)], str(dst), out=out)
-        self.assertNotIn("COPIED", out.getvalue())
+        lines = out.getvalue().splitlines()
+        self.assertIn("COPIED " + str(dst / "a.txt"), lines)
+        self.assertFalse(any(line.startswith("COPIED " + str(dst / "b.txt")) for line in lines))
+        self.assertTrue((dst / "a.txt").exists())
         self.assertFalse((dst / "b.txt").exists())
+
+
+    def test_move_batch_duplicate_basenames_is_explicit_conflict_before_changes(self):
+        base = self._fresh("batch-collision")
+        a = base / "a"
+        b = base / "b"
+        dst = base / "dst"
+        a.mkdir()
+        b.mkdir()
+        dst.mkdir()
+        fa = a / "same.txt"
+        fb = b / "same.txt"
+        fa.write_text("desde A", encoding="utf-8")
+        fb.write_text("desde B", encoding="utf-8")
+        for policy in ("overwrite", "rename", "skip"):
+            out = io.StringIO()
+            with self.assertRaises(ui.ConflictError) as ctx:
+                ui.move_paths([str(fa), str(fb)], str(dst), conflict=policy, out=out)
+            self.assertEqual(ctx.exception.paths, [str(dst / "same.txt")])
+            self.assertEqual(out.getvalue(), "")
+            self.assertTrue(fa.exists() and fb.exists())
+            self.assertFalse((dst / "same.txt").exists())
+        with self.assertRaises(ui.ConflictError):
+            ui.copy_paths([str(fa), str(fb)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertEqual(fa.read_text(encoding="utf-8"), "desde A")
+        self.assertEqual(fb.read_text(encoding="utf-8"), "desde B")
+        self.assertFalse((dst / "same.txt").exists())
+
+    def test_partial_batch_real_cli_error_reports_first_and_keeps_second_source(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can read mode-000 files")
+        base = self._fresh("partial-cli")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        a = src / "a.txt"
+        b = src / "b.txt"
+        a.write_text("a", encoding="utf-8")
+        b.write_text("b", encoding="utf-8")
+        os.chmod(b, 0o000)
+        try:
+            code, out, err = self._cli("copy", str(a), str(b), str(dst))
+        finally:
+            os.chmod(b, 0o600)
+        self.assertEqual(code, 1)
+        self.assertIn("COPIED " + str(dst / "a.txt"), out)
+        self.assertNotIn("COPIED " + str(dst / "b.txt"), out)
+        self.assertTrue((dst / "a.txt").exists())
+        self.assertFalse((dst / "b.txt").exists())
+        self.assertTrue(a.exists() and b.exists())
+        self.assertIn("ERROR", err)
+
+    def _real_cross_device_case(self, name):
+        if not os.path.isdir("/dev/shm"):
+            self.skipTest("/dev/shm unavailable")
+        src_parent = Path(tempfile.mkdtemp(prefix="v061-src-", dir="/dev/shm"))
+        dest_parent = Path(tempfile.mkdtemp(prefix="v061-dst-", dir="/tmp"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(src_parent, ignore_errors=True))
+        self.addCleanup(lambda: __import__("shutil").rmtree(dest_parent, ignore_errors=True))
+        if os.stat(src_parent).st_dev == os.stat(dest_parent).st_dev:
+            self.skipTest("need two different filesystems")
+        xdg = src_parent / "xdg"
+        trash = xdg / "Trash"
+        files = trash / "files"
+        info = trash / "info"
+        files.mkdir(parents=True)
+        info.mkdir()
+        item = files / name
+        dest = dest_parent / name
+        return src_parent, dest_parent, xdg, trash, files, info, item, dest
+
+    def test_real_cross_device_restore_uses_verified_move_and_removes_info(self):
+        src_parent, dest_parent, xdg, trash, files, info, item, dest = self._real_cross_device_case("carpeta")
+        item.mkdir()
+        (item / "a.txt").write_text("entre dispositivos", encoding="utf-8")
+        os.chmod(item / "a.txt", 0o640)
+        self._write_info(info, item.name, dest)
+        env = dict(os.environ)
+        env["XDG_DATA_HOME"] = str(xdg)
+        with patch.dict(os.environ, env, clear=False), patch.object(ui, "notify") as notify:
+            self.assertTrue(ui.perform("restore", str(item)))
+            self.assertTrue(notify.called)
+        self.assertFalse(item.exists())
+        self.assertFalse((info / (item.name + ".trashinfo")).exists())
+        self.assertEqual((dest / "a.txt").read_text(encoding="utf-8"), "entre dispositivos")
+        self.assertEqual(stat.S_IMODE((dest / "a.txt").stat().st_mode), 0o640)
+
+    def test_cross_device_restore_detects_concurrent_trash_change_and_preserves_it(self):
+        src_parent, dest_parent, xdg, trash, files, info, item, dest = self._real_cross_device_case("race.txt")
+        item.write_text("original", encoding="utf-8")
+        before = item.stat()
+        self._write_info(info, item.name, dest)
+        env = dict(os.environ)
+        env["XDG_DATA_HOME"] = str(xdg)
+        real_delete = ui._delete_source_verified
+        calls = {"n": 0}
+
+        def racing_delete(src_fd, src_name, manifest):
+            calls["n"] += 1
+            # Simulate another process rewriting the trashed file after the
+            # destination copy was already verified, same size and mtime.
+            item.write_text("mutated!", encoding="utf-8")
+            os.utime(item, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return real_delete(src_fd, src_name, manifest)
+
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(ui, "_delete_source_verified", side_effect=racing_delete), \
+                patch.object(ui, "notify") as notify:
+            with self.assertRaises(ValueError):
+                ui.perform("restore", str(item))
+            self.assertFalse(notify.called)
+        self.assertEqual(calls["n"], 1)
+        self.assertTrue(item.exists())
+        self.assertEqual(item.read_text(encoding="utf-8"), "mutated!")
+        self.assertTrue((info / (item.name + ".trashinfo")).exists())
+        self.assertEqual(dest.read_text(encoding="utf-8"), "original")
+
+    def test_cross_device_restore_cancel_after_copy_preserves_trash_and_info(self):
+        src_parent, dest_parent, xdg, trash, files, info, item, dest = self._real_cross_device_case("cancel.txt")
+        item.write_text("no perder", encoding="utf-8")
+        self._write_info(info, item.name, dest)
+        env = dict(os.environ)
+        env["XDG_DATA_HOME"] = str(xdg)
+        flag = src_parent / "cancel.flag"
+        real_delete = ui._delete_source_verified
+
+        def cancel_delete(src_fd, src_name, manifest):
+            flag.write_text("1", encoding="utf-8")
+            env2 = dict(os.environ)
+            env2["VEIN_CANCEL_FILE"] = str(flag)
+            with patch.dict(os.environ, env2, clear=False):
+                return real_delete(src_fd, src_name, manifest)
+
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(ui, "_delete_source_verified", side_effect=cancel_delete), \
+                patch.object(ui, "notify") as notify:
+            with self.assertRaises(ui.CancelledError):
+                ui._restore_one(str(item))
+            self.assertFalse(notify.called)
+        self.assertTrue(item.exists())
+        self.assertEqual(item.read_text(encoding="utf-8"), "no perder")
+        self.assertTrue((info / (item.name + ".trashinfo")).exists())
+        self.assertEqual(dest.read_text(encoding="utf-8"), "no perder")
 
 
 
