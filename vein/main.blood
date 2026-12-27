@@ -1,5 +1,13 @@
 namespace vein
 
+const SVC_QUEUE_MAX_LINES: u64 = 32u64
+const SVC_QUEUE_MAX_BYTES: u64 = 65_536u64
+const SVC_PENDING_MAX_LINES: u64 = 96u64
+const SVC_PENDING_MAX_BYTES: u64 = 196_608u64
+const OP_BATCH_MAX_SOURCES: u64 = 64u64
+const OP_LINE_MAX_BYTES: u64 = 32_768u64
+const OP_MAX_JOBS: u64 = 64u64
+
 @derive(Eq) enum Msg { NewTab, CloseTab(u64), Switch(u64), Menu(u64, u32, u32), BlankMenu(u32, u32), Net(u64), Action(u64), Down, Up, Back, Forward, Place(u64), Layout, Hidden, Refresh, Open(u64), Pick(u64, bool, bool), SelectAll, ZoomIn, ZoomOut, ZoomReset, Poll, Thumbs, Address(str), Go, Scroll(i32), Wake, WakeSvc, Fs, PromptText(str), PromptCancel, PromptOk, PropsClose, ConflictChoice(u8), CancelOp, Sort(u8), Search(str), Bookmark(u64), KeyMove(i32) }
 struct State {
     path: str = "/"
@@ -715,19 +723,68 @@ fn app_enqueue_local(mut app: App, line: str) needs { std.os.Libc } {
     out_enqueue(mut app.out, line)
 }
 
-fn app_enqueue_service(mut app: App, line: str) {
-    if app.svc_out.bytes + line.len() > 65_536u64 || app.svc_out.lines.len() >= 32u64 { return }
+fn app_enqueue_service(mut app: App, line: str) -> bool {
+    if line.len() > SVC_QUEUE_MAX_BYTES { return false }
+    let pending_lines = if app.svc_out.lines.len() >= app.svc_out.head { app.svc_out.lines.len() - app.svc_out.head } else { 0u64 }
+    if app.svc_out.bytes + line.len() > SVC_QUEUE_MAX_BYTES || pending_lines >= SVC_QUEUE_MAX_LINES { return false }
     out_enqueue(mut app.svc_out, line)
+    true
 }
 
-// Never blocks the UI thread: requests are queued into a bounded buffer and
-// streamed in small slices; thumbnails/previews are dropped under backpressure.
+fn service_pending_bytes(app: App) -> u64 {
+    let total = 0u64
+    for line in app.svc_outbox { total += line.len() }
+    total
+}
+
+fn service_reject_notice(mut app: App) {
+    if app.tabs.len() == 0u64 { return }
+    let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
+    app.tabs[ai].notice = txt(app.tabs[ai].english, "Cola del servicio llena: solicitud rechazada; reintenta cuando termine la operación actual.",
+                              "Service queue full: request rejected; retry when the current operation finishes.")
+}
+
+fn queue_service_pending(mut app: App, line: str) -> bool {
+    if line.len() > SVC_QUEUE_MAX_BYTES { service_reject_notice(mut app); return false }
+    if app.svc_outbox.len() + 1u64 > SVC_PENDING_MAX_LINES || service_pending_bytes(app) + line.len() > SVC_PENDING_MAX_BYTES {
+        service_reject_notice(mut app)
+        return false
+    }
+    app.svc_outbox.push(line.clone())
+    true
+}
+
+fn service_drain_pending(mut app: App) {
+    let blocked = false
+    let kept: Vec<str> = []
+    for line in app.svc_outbox.clone() {
+        if line.len() > SVC_QUEUE_MAX_BYTES {
+            service_reject_notice(mut app)
+            blocked = true
+            continue
+        }
+        if !blocked && app_enqueue_service(mut app, line.clone()) {
+            continue
+        }
+        blocked = true
+        kept.push(line.clone())
+    }
+    app.svc_outbox = move kept
+}
+
+// Never blocks the UI thread: requests are queued into bounded buffers and
+// streamed in small slices. Service requests are retained for backpressure;
+// aux thumbnails/previews are dropped under pressure with their pending state cleared.
 fn flush_requests(mut app: App) needs { std.os.Libc } {
     if !app.worker_dead && app.req_fd >= 0i32 {
         let box = app.outbox.clone()
         app.outbox = []
         for line in box {
-            if is_svc_request(line) { app_enqueue_service(mut app, line) } else { app_enqueue_local(mut app, line) }
+            if is_svc_request(line) {
+                let _ = queue_service_pending(mut app, line)
+            } else {
+                app_enqueue_local(mut app, line)
+            }
         }
         for i in 0..app.tabs.len() {
             if app.tabs[i].outgoing.len() > 0u64 {
@@ -735,7 +792,7 @@ fn flush_requests(mut app: App) needs { std.os.Libc } {
                 app.tabs[i].outgoing = []
                 for line in msgs {
                     if is_svc_request(line) {
-                        app_enqueue_service(mut app, line)
+                        let _ = queue_service_pending(mut app, line)
                     } else {
                         app_enqueue_local(mut app, line)
                     }
@@ -748,9 +805,7 @@ fn flush_requests(mut app: App) needs { std.os.Libc } {
         }
     }
     if !app.svc_dead && app.svc_req_fd >= 0i32 {
-        let box = app.svc_outbox.clone()
-        app.svc_outbox = []
-        for line in box { app_enqueue_service(mut app, line) }
+        service_drain_pending(mut app)
         let r = out_flush(mut app.svc_out, app.svc_req_fd, 65_536u64)
         if r < 0i32 {
             app.svc_dead = true
@@ -799,26 +854,92 @@ fn op_kind_label(kind: str, english: bool) -> str {
 
 fn start_op(mut app: App, kind: str, dest: str, sources: Vec<str>, conflict: str) needs { std.sys.Fs } {
     if !app.async_on || app.svc_dead { return }
-    let req = std.sync.next_unique_id()
-    let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
     if app.tabs.len() == 0u64 { return }
+    let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
     let tabid = app.tabs[ai].id
     let gen = app.tabs[ai].gen
     let english = app.tabs[ai].english
-    let prog = std.path.join(app.opdir.clone(), "op-${req}.progress")
-    let cancel = std.path.join(app.opdir.clone(), "op-${req}.cancel")
-    let empty: Vec<u8> = []
-    let _ = try { std.sys.Fs.write(prog.clone(), empty)?; true } catch { std.sys.IoError { .. } => false }
-    let mut_src = sources.clone()
-    let job = OpJob { req, kind: kind.clone(), tabid, progress: prog.clone(), cancel: cancel.clone(), dest: dest.clone(), sources: move mut_src }
-    app.op_jobs.push(job)
-    let tokens: Vec<str> = ["OP", "${req}", kind.clone(), "${tabid}", "${gen}", if conflict == "" { "none" } else { conflict.clone() }, b64(prog), b64(cancel), b64(dest)]
-    for src in sources { tokens.push(b64(src)) }
-    let line = std.text.join(tokens, " ")
-    line.push("\n")
-    app.svc_outbox.push(line)
-    if app.op_active_req == 0u64 {
-        app.op_label = op_kind_label(kind.clone(), english)
+    let lines: Vec<str> = []
+    let reqs: Vec<u64> = []
+    let starts: Vec<u64> = []
+    let lens: Vec<u64> = []
+    let chunked = kind == "copy" || kind == "move"
+    if chunked {
+        if sources.len() == 0u64 { return }
+        let i = 0u64
+        while i < sources.len() {
+            let start = i
+            let count = 0u64
+            let req = std.sync.next_unique_id()
+            let prog = std.path.join(app.opdir.clone(), "op-${req}.progress")
+            let cancel = std.path.join(app.opdir.clone(), "op-${req}.cancel")
+            let tokens: Vec<str> = ["OP", "${req}", kind.clone(), "${tabid}", "${gen}", if conflict == "" { "none" } else { conflict.clone() }, b64(prog), b64(cancel), b64(dest)]
+            let mut_len = std.text.join(tokens.clone(), " ").len()
+            while i < sources.len() && count < OP_BATCH_MAX_SOURCES {
+                let tok = b64(sources[i].clone())
+                let extra = 1u64 + tok.len()
+                if mut_len + extra > OP_LINE_MAX_BYTES { break }
+                tokens.push(tok)
+                mut_len += extra
+                count += 1u64
+                i += 1u64
+            }
+            if count == 0u64 {
+                service_reject_notice(mut app)
+                return
+            }
+            let line = std.text.join(tokens, " ")
+            line.push("\n")
+            lines.push(line)
+            reqs.push(req)
+            starts.push(start)
+            lens.push(count)
+        }
+    } else {
+        let req = std.sync.next_unique_id()
+        let prog = std.path.join(app.opdir.clone(), "op-${req}.progress")
+        let cancel = std.path.join(app.opdir.clone(), "op-${req}.cancel")
+        let tokens: Vec<str> = ["OP", "${req}", kind.clone(), "${tabid}", "${gen}", if conflict == "" { "none" } else { conflict.clone() }, b64(prog), b64(cancel), b64(dest)]
+        for src in sources.clone() { tokens.push(b64(src)) }
+        let line = std.text.join(tokens.clone(), " ")
+        line.push("\n")
+        if line.len() > OP_LINE_MAX_BYTES {
+            service_reject_notice(mut app)
+            return
+        }
+        lines.push(line)
+        reqs.push(req)
+        starts.push(0u64)
+        lens.push(sources.len())
+    }
+    let total_bytes = 0u64
+    for line in lines.clone() { total_bytes += line.len() }
+    if app.op_jobs.len() + lines.len() > OP_MAX_JOBS || app.svc_outbox.len() + lines.len() > SVC_PENDING_MAX_LINES || service_pending_bytes(app) + total_bytes > SVC_PENDING_MAX_BYTES {
+        service_reject_notice(mut app)
+        return
+    }
+    let k = 0u64
+    while k < lines.len() {
+        let req = reqs[k]
+        let prog = std.path.join(app.opdir.clone(), "op-${req}.progress")
+        let cancel = std.path.join(app.opdir.clone(), "op-${req}.cancel")
+        let empty: Vec<u8> = []
+        let _ = try { std.sys.Fs.write(prog.clone(), empty)?; true } catch { std.sys.IoError { .. } => false }
+        let mut_src: Vec<str> = []
+        let s0 = starts[k]
+        let n = lens[k]
+        let j = s0
+        while j < s0 + n {
+            mut_src.push(sources[j].clone())
+            j += 1u64
+        }
+        let job = OpJob { req, kind: kind.clone(), tabid, progress: prog, cancel, dest: dest.clone(), sources: move mut_src }
+        app.op_jobs.push(job)
+        app.svc_outbox.push(lines[k].clone())
+        if app.op_active_req == 0u64 && k == 0u64 {
+            app.op_label = op_kind_label(kind.clone(), english)
+        }
+        k += 1u64
     }
 }
 
@@ -887,6 +1008,27 @@ fn properties_to_text(raw: str, english: bool) -> str {
     std.text.join(out, "\n")
 }
 
+fn op_result_lines(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in std.text.split(raw.clone(), "\n") {
+        let t = line.trim()
+        if t.starts_with("COPIED ") || t.starts_with("MOVED ") || t.starts_with("SKIPPED ") {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+fn update_partial_clipboard(mut app: App, job: OpJob, done: u64) {
+    if job.kind != "move" || done == 0u64 { return }
+    let k = 0u64
+    while k < done && k < job.sources.len() {
+        remove_first(mut app.clipboard, job.sources[k].clone())
+        k += 1u64
+    }
+    if app.clipboard.len() == 0u64 { app.clip_mode = "" }
+}
+
 fn handle_op_done(mut app: App, req: u64, status: str, out_text: str, err_text: str) needs { std.sys.Fs } {
     let Some(ji) = job_index(app, req) else { return }
     let job = app.op_jobs.remove(ji) ?? OpJob {}
@@ -897,6 +1039,10 @@ fn handle_op_done(mut app: App, req: u64, status: str, out_text: str, err_text: 
     let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
     let english = if app.tabs.len() > 0u64 { app.tabs[ai].english } else { false }
     let label = op_kind_label(job.kind.clone(), english)
+    let results = op_result_lines(out_text.clone())
+    let done_count = results.len()
+    let is_transfer = job.kind == "copy" || job.kind == "move"
+    let total_count = if is_transfer { job.sources.len() } else { 0u64 }
     if status == "4" {
         let conflicts: Vec<str> = []
         for line in std.text.split(out_text, "\n") {
@@ -911,14 +1057,30 @@ fn handle_op_done(mut app: App, req: u64, status: str, out_text: str, err_text: 
         }
         return
     }
+    update_partial_clipboard(mut app, job.clone(), done_count)
     if status == "2" {
-        if app.tabs.len() > 0u64 { app.tabs[ai].notice = txt(english, "${label}: cancelado", "${label}: cancelled") }
+        if app.tabs.len() > 0u64 {
+            if is_transfer && done_count > 0u64 {
+                let detail = std.text.join(results.clone(), " · ")
+                app.tabs[ai].notice = txt(english, "${label}: cancelado (${done_count}/${total_count} completados: ${detail})", "${label}: cancelled (${done_count}/${total_count} completed: ${detail})")
+            } else {
+                app.tabs[ai].notice = txt(english, "${label}: cancelado", "${label}: cancelled")
+            }
+        }
+        if is_transfer && done_count > 0u64 { reload_tab_id(mut app, job.tabid) }
         return
     }
     if status != "0" {
         if app.tabs.len() > 0u64 {
-            app.tabs[ai].notice = if err_text != "" { txt(english, "${label}: ${err_text}", "${label}: ${err_text}") } else { txt(english, "${label}: error", "${label}: error") }
+            if is_transfer && done_count > 0u64 {
+                let detail = std.text.join(results.clone(), " · ")
+                let why = if err_text != "" { err_text } else { txt(english, "error", "error") }
+                app.tabs[ai].notice = txt(english, "${label}: ${done_count}/${total_count} completados · ${detail} · ${why}", "${label}: ${done_count}/${total_count} completed · ${detail} · ${why}")
+            } else {
+                app.tabs[ai].notice = if err_text != "" { txt(english, "${label}: ${err_text}", "${label}: ${err_text}") } else { txt(english, "${label}: error", "${label}: error") }
+            }
         }
+        if is_transfer && done_count > 0u64 { reload_tab_id(mut app, job.tabid) }
         return
     }
     if job.kind == "properties" {

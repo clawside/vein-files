@@ -3,7 +3,7 @@
 <img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
-[![VERSION](https://img.shields.io/badge/VERSION-0.6.1--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha)
+[![VERSION](https://img.shields.io/badge/VERSION-0.6.2--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.6.2-pre-alpha)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PRE--ALPHA-DC1F3A?style=flat-square&labelColor=1b1d21)
@@ -17,14 +17,23 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> **0.6.1-pre-alpha** is a security and data-integrity update over 0.6.0-pre-alpha. It fixes two critical data-loss paths: refusing copy/move onto an ancestor folder (including symlink/bind aliases and multi-source batches), and verifying source identities, metadata, and SHA-256 content before deleting a cross-filesystem move source. Recursive deletion now refuses mount points and never swallows open/delete errors; writes and commits are fsynced; mode, timestamps, ownership (best effort), symlinks, and user/POSIX-ACL xattrs are preserved and verified. Local validation remains script-only (no GitHub Actions). Prebuilt testing packages are attached to the [v0.6.1-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha); validate them against your desktop before relying on this pre-alpha for irreplaceable files.
+> **0.6.2-pre-alpha** is a security hotfix over 0.6.1-pre-alpha. Cross-device Trash restoration now uses the verified move engine and keeps the Trash item and its `.trashinfo` on any uncertainty or cancellation. Batches reject duplicate destination basenames before any write. Automatic stale-temp cleanup by name/PID was removed so foreign files are never deleted; completed per-file results are reported on partial failures/cancellation, the cut clipboard retains only pending sources for retry, and the service request queue uses backpressure plus explicit rejection, pending-job retention, and safe chunking of large copy/move batches. Local validation only (no GitHub Actions). Prebuilt testing packages are attached to the [v0.6.2-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.2-pre-alpha); validate them against your desktop before relying on this pre-alpha for irreplaceable files.
+
+## What's new in 0.6.2 pre-alpha (security hotfix)
+
+- **Verified cross-device restore.** Cross-filesystem Trash restore now copies through the same manifest engine, verifies source and destination, commits with `fsync`, then removes the Trash source through `_delete_source_verified` (re-verifies identity/content/xattrs, quarantines, verifies quarantine, deletes). Any change, cancellation, or uncertainty keeps the original Trash item plus its `.trashinfo` unchanged; restore-all reports per-item failures and only removes metadata after safe deletion. A real `/dev/shm` → `/tmp` restore is covered.
+- **Batch collision detection.** Before prompting or writing, a copy/move batch rejects duplicate destination basenames among its own items (`ConflictError`), even with `overwrite`/`rename`/`skip`. Moving `a/file` and `b/file` into one destination can no longer overwrite the first result and destroy both originals.
+- **No unsafe temp cleanup.** Automatic `_cleanup_stale_temps` by filename/PID was removed entirely; foreign files matching `.vein-*` names and pid-looking names are never deleted. Incomplete temps remain hidden for manual inspection; backups and `.vein-moved-*` quarantine entries remain. Interrupted operations are inspected, not auto-purged.
+- **Per-file partial results and retry of pending work.** `copy`/`move` emit each `COPIED`/`MOVED`/`SKIPPED` line immediately as each item finishes, even if a later item fails or is cancelled. The worker now returns stdout for every operation status; the UI parses completed result lines, includes them in the notice, reloads the tab, and for cut/move removes only the handled sources from the clipboard. The remaining pending sources stay in cut mode so Paste retries only them; copy partials keep the full clipboard. Cancellation after some completions follows the same path and never says done.
+- **Service queue backpressure and batching.** `app_enqueue_service` now returns a result and never silently drops: full service output is retained in an explicitly bounded pending queue and retried on later frames; overflow or oversized requests are rejected with a visible notice. Pending OP jobs are checked before creating any `OpJob`, so rejected operations never leave orphaned jobs. Large `copy`/`move` source lists are split into safe chunks (≤64 sources and ≤32 KiB per request), with total pending/job limits enforced; each chunk is its own tracked job and can complete/fail independently.
+- **Regression coverage.** 49 Python helper tests (real cross-device restore, concurrent Trash mutation, cancel-after-copy preservation, duplicate batch basenames, real partial CLI failure, preserved foreign temp names) and 48 Blood tests (queue backpressure/explicit rejection, split batches, partial move/copy clipboard and retry, partial cancellation). No GitHub Actions; validation headless.
 
 ## What's new in 0.6.1 pre-alpha (security and data integrity)
 
 - **Ancestor overwrite fix.** Copy/move targets are validated against all sources before any conflict prompt or write. A target equal to or an ancestor of any source (for example copying `outer/outer` into `outer` with overwrite) is rejected, as are symlink targets resolving to an ancestor/source, shared directory inodes through symlink or bind mounts, targets inside a source tree, and multi-source batches with cross-source ancestor relationships. The same checks run again per item before work starts.
 - **Robust cross-filesystem move verification.** The copy records per-entry type, mode, size, mtime/ctime, device/inode, link count, owner, symlink target, and SHA-256 content hashes. Before commit the source is re-verified against that manifest and the destination temp tree is hashed and compared. After commit, the source is verified again and atomically renamed to a hidden `.vein-moved-*` quarantine entry in the same directory, verified once more, and only then deleted. If anything changed or is uncertain (including a same-size/same-mtime replacement), the source is kept at its original name or the quarantine entry, the operation returns an error, and no `MOVED` line is emitted. Verification runs on the whole tree; destination keeps the safe copy.
 - **Deletion and mount safety.** Recursive deletion checks every directory's device against its parent and refuses `/proc/self/mountinfo` mount points (including bind aliases), so deleting or overwriting a folder cannot descend into mounted filesystems. Open/delete errors are no longer swallowed: a failed recursive delete raises before `delete_item`/`empty_trash` can report success, and Trash/source dirs are fsynced.
-- **Durability and recovery.** Copied files are fsynced before close and metadata is flushed; directories are fsynced after their children and after renames/commits; temp entries include the helper PID and are cleaned only when their owner process is dead. `.vein-backup-*` and `.vein-moved-*` entries are deliberately retained for recovery after interruptions; failed fsync or a failed backup cleanup raises without printing success. `make_dir`, `touch`, rename, restore, delete, and Trash operations fsync their parent directories.
+- **Durability and recovery.** Copied files are fsynced before close and metadata is flushed; directories are fsynced after their children and after renames/commits; automatic cleanup of stale temps by name/PID was removed in 0.6.2 (leftovers are retained for manual inspection). `.vein-backup-*` and `.vein-moved-*` entries are deliberately retained for recovery after interruptions; failed fsync or a failed backup cleanup raises without printing success. `make_dir`, `touch`, rename, restore, delete, and Trash operations fsync their parent directories.
 - **Metadata.** Regular files and directories preserve mode bits, nanosecond mtime/atime, owner/group when permitted (otherwise clearing EPERM only), and user/POSIX-ACL extended attributes when supported; destination metadata and xattrs are verified against the source manifest. Symlinks preserve targets and timestamps. Copy and restore paths share this verifier; Trash cross-device restores also verify and fsync.
 - **Regression coverage.** 44 Python tests (including ancestor overwrite by path, symlink alias, multi-source, target symlink to ancestor, cross-FS same-size/same-mtime source mutation, mutation during copy, mount-point refusal during copy/move/delete/overwrite, fsync failure with no success, stale temp recovery, xattr preservation, non-swallowed delete errors, and buffered result lines on partial multi-source failure) and 43 Blood tests (new headless interactive Scene flow: Ctrl+C/Ctrl+V, conflict modal Keep-both activation, Cancel button, Ctrl+X/Ctrl+V move, and error status never reported as done).
 
@@ -80,15 +89,15 @@ Press **Enter** to navigate. The field selects all its text with **Ctrl+A** and 
 
 ## Quick start
 
-Prebuilt **testing** binaries for Linux are available on the [v0.6.1-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha):
+Prebuilt **testing** binaries for Linux are available on the [v0.6.2-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.2-pre-alpha):
 
 | Package | Install / run |
 | --- | --- |
-| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.6.1-1.fc44.x86_64.rpm` |
-| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.6.1-1_amd64.deb` |
-| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.6.1-x86_64.AppImage && ./vein-files-0.6.1-x86_64.AppImage` |
+| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.6.2-1.fc44.x86_64.rpm` |
+| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.6.2-1_amd64.deb` |
+| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.6.2-x86_64.AppImage && ./vein-files-0.6.2-x86_64.AppImage` |
 
-These are early pre-alpha testing builds (AppImage metadata reports `0.6.1-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
+These are early pre-alpha testing builds (AppImage metadata reports `0.6.2-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
@@ -121,12 +130,12 @@ To reopen the app from the project folder, run `./vein-files`.
 
 ```bash
 bash scripts/check.sh         # pinned Blood check + Python compile + bash -n; report in reports/
-bash scripts/test.sh          # Blood 43 tests + Python helper 44 tests; report in reports/
+bash scripts/test.sh          # Blood 48 tests + Python helper 49 tests; report in reports/
 bash scripts/benchmark.sh      # optional benchmark (needs Fedora/Hyprland; see tools/bench/README.md)
 ```
 
-- **Blood:** 43/43 tests pass, and the binary builds. Regressions cover bounded virtualization, wheel scrolling, thumbnail priority/eviction, worker cancellation/generation, bounded queues, partial non-blocking writes, worker disconnect recovery, tab-close cancellation, sidebar place identities, sorting, bookmarks, modal rendering, operation job state, persistent thumbnail cache validation/limits, and the headless interactive copy/paste/conflict/cancel/move keyboard-and-click flow.
-- **Python helper:** 44/44 tests pass. Headless tests cover rename, Trash/restore/authorization/cross-device restore, archives, AppImage inspection, ISO cleanup, timeouts, network configuration, secure copy/move/duplicate/mkdir/touch, traversal/symlink/self-copy/root/ancestor rejection, conflict policies, cancellation cleanup, properties, search, eject, progress/cancel flags, mount-point refusal, fsync failure without success, stale temp recovery, metadata/xattr preservation, and cross-filesystem source mutation detection (including same-size/same-mtime replacement and mutation during copy).
+- **Blood:** 48/48 tests pass, and the binary builds. Regressions cover bounded virtualization, wheel scrolling, thumbnail priority/eviction, worker cancellation/generation, bounded queues, partial non-blocking writes, worker disconnect recovery, tab-close cancellation, sidebar place identities, sorting, bookmarks, modal rendering, operation job state, persistent thumbnail cache validation/limits, the headless interactive copy/paste/conflict/cancel/move flow, service queue backpressure/rejection, split large batches, and partial result/clipboard retry and cancellation handling.
+- **Python helper:** 49/49 tests pass. Headless tests cover rename, Trash/restore/authorization/real cross-device restore with verified move deletion, concurrent Trash mutation and cancel preservation, archives, AppImage inspection, ISO cleanup, timeouts, network configuration, secure copy/move/duplicate/mkdir/touch, traversal/symlink/self-copy/root/ancestor rejection, batch duplicate-name conflicts, conflict policies, cancellation cleanup, properties, search, eject, progress/cancel flags, mount-point refusal, fsync failure without success, metadata/xattr preservation, cross-filesystem source mutation detection, partial result reporting, and preservation of foreign `.vein-*` names.
 - **No GitHub Actions:** the former workflow file was removed; all validation runs through `scripts/*.sh` locally.
 - **Runtime checks:** live inotify refresh, Matugen palette replacement/restoration, image preview, 50,000-entry navigation, virtualized thumbnail loading, no NVIDIA file descriptors, and helper CLI copy/progress/cancel flows.
 

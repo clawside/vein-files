@@ -822,3 +822,127 @@ test "vein v061 headless interactive copy paste move cancel conflict" {
         assert app.op_active_req == 0u64 && app.tabs[0].notice != "" && app.tabs[0].notice != "Moviendo: listo"
     }
 }
+
+test "vein v062 service queue backpressure and explicit rejection" {
+    let app = App {}
+    app.tabs.push(State { id: 1u64, gen: 1u64 })
+    let i = 0u64
+    while i < SVC_QUEUE_MAX_LINES {
+        assert app_enqueue_service(mut app, "NET ${i}\n")
+        i += 1u64
+    }
+    assert !app_enqueue_service(mut app, "NET overflow\n")
+    assert app.svc_out.lines.len() == SVC_QUEUE_MAX_LINES
+    let app2 = App {}
+    app2.tabs.push(State { id: 2u64, gen: 1u64 })
+    let accepted = 0u64
+    i = 0u64
+    while i < SVC_PENDING_MAX_LINES {
+        if queue_service_pending(mut app2, "NET ${i}\n") { accepted += 1u64 }
+        i += 1u64
+    }
+    assert accepted == SVC_PENDING_MAX_LINES
+    assert !queue_service_pending(mut app2, "NET rechazada\n")
+    assert app2.svc_outbox.len() == SVC_PENDING_MAX_LINES && app2.tabs[0].notice != ""
+    service_drain_pending(mut app2)
+    assert app2.svc_out.lines.len() == SVC_QUEUE_MAX_LINES && app2.svc_outbox.len() == SVC_PENDING_MAX_LINES - SVC_QUEUE_MAX_LINES
+    app2.svc_out = OutQueue {}
+    service_drain_pending(mut app2)
+    assert app2.svc_out.lines.len() == SVC_QUEUE_MAX_LINES && app2.svc_outbox.len() == SVC_PENDING_MAX_LINES - 2u64 * SVC_QUEUE_MAX_LINES
+    app2.svc_out = OutQueue {}
+    service_drain_pending(mut app2)
+    assert app2.svc_outbox.len() == 0u64 && app2.svc_out.lines.len() == SVC_QUEUE_MAX_LINES
+}
+
+test "vein v062 large batches split safely and full queue rejects explicitly" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/runop")?
+        let app = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app.tabs.push(State { id: 5u64, gen: 1u64 })
+        let srcs: Vec<str> = []
+        for i in 0..130u64 { srcs.push("/tmp/source/file_${i}.txt") }
+        start_op(mut app, "copy", "/tmp/dst", srcs, "")
+        assert app.op_jobs.len() == 3u64 && app.svc_outbox.len() == 3u64
+        assert app.op_jobs[0].sources.len() == OP_BATCH_MAX_SOURCES
+        assert app.op_jobs[1].sources.len() == OP_BATCH_MAX_SOURCES
+        assert app.op_jobs[2].sources.len() == 2u64
+        for line in app.svc_outbox.clone() {
+            assert line.starts_with("OP ") && line.len() <= OP_LINE_MAX_BYTES
+        }
+        let app2 = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app2.tabs.push(State { id: 6u64, gen: 1u64 })
+        let i = 0u64
+        while i < SVC_PENDING_MAX_LINES {
+            app2.svc_outbox.push("NET ${i}\n")
+            i += 1u64
+        }
+        start_op(mut app2, "copy", "/tmp/dst", ["/tmp/a.txt"], "")
+        assert app2.op_jobs.len() == 0u64 && app2.svc_outbox.len() == SVC_PENDING_MAX_LINES
+        assert app2.tabs[0].notice != ""
+    }
+}
+
+test "vein v062 partial move updates clipboard reports results and retries pending" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/runop")?
+        let app = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app.tabs.push(State { id: 7u64, gen: 1u64, path: "/work" })
+        app.clipboard.push("/src/a.txt")
+        app.clipboard.push("/src/b.txt")
+        app.clip_mode = "cut"
+        let srcs: Vec<str> = ["/src/a.txt", "/src/b.txt"]
+        start_op(mut app, "move", "/dst", srcs, "none")
+        let req = app.op_jobs[0].req
+        handle_op_start(mut app, req)
+        handle_op_done(mut app, req, "1", "PROGRESS 1 2 /dst/a.txt\nMOVED /dst/a.txt\n", "fallo en b")
+        assert app.clipboard.len() == 1u64 && app.clipboard[0] == "/src/b.txt" && app.clip_mode == "cut"
+        assert app.tabs[0].notice != "" && app.tabs[0].notice != "Moviendo: listo"
+        assert app.op_jobs.len() == 0u64
+        let _ = handle_clipboard_action(mut app, 22u64)
+        assert app.op_jobs.len() == 1u64 && app.op_jobs[0].sources.len() == 1u64
+        assert app.op_jobs[0].sources[0] == "/src/b.txt"
+        assert app.svc_outbox.len() == 2u64
+        // Copy partial failures do not drop the clipboard sources.
+        let app2 = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app2.tabs.push(State { id: 8u64, gen: 1u64, path: "/work" })
+        app2.clipboard.push("/src/a.txt")
+        app2.clipboard.push("/src/b.txt")
+        app2.clip_mode = "copy"
+        let srcs2: Vec<str> = ["/src/a.txt", "/src/b.txt"]
+        start_op(mut app2, "copy", "/dst", srcs2, "none")
+        let r2 = app2.op_jobs[0].req
+        handle_op_done(mut app2, r2, "1", "COPIED /dst/a.txt\n", "fallo en b")
+        assert app2.clipboard.len() == 2u64 && app2.clip_mode == "copy"
+        assert app2.tabs[0].notice != ""
+    }
+}
+
+test "vein v062 cancellation with completed items updates clipboard and reports partial" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/runop")?
+        let app = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app.tabs.push(State { id: 9u64, gen: 1u64, path: "/work" })
+        app.clipboard.push("/src/a.txt")
+        app.clipboard.push("/src/b.txt")
+        app.clip_mode = "cut"
+        let srcs: Vec<str> = ["/src/a.txt", "/src/b.txt"]
+        start_op(mut app, "move", "/dst", srcs, "none")
+        let req = app.op_jobs[0].req
+        handle_op_start(mut app, req)
+        handle_op_done(mut app, req, "2", "MOVED /dst/a.txt\n", "")
+        assert app.clipboard.len() == 1u64 && app.clipboard[0] == "/src/b.txt" && app.clip_mode == "cut"
+        assert app.tabs[0].notice != "" && app.tabs[0].notice != "Moviendo: listo"
+        assert app.op_active_req == 0u64 && app.op_jobs.len() == 0u64
+    }
+}
+
+test "vein v062 worker OP_DONE includes transfer results but strips progress" {
+    let moved = op_include_text("move", "PROGRESS 0 2 /d/a\nMOVED /d/a\nPROGRESS 1 2 /d/b\n", 1u64)
+    assert moved == "MOVED /d/a"
+    let skipped = op_include_text("copy", "PROGRESS 0 1 /d/a\nSKIPPED /d/a\n", 0u64)
+    assert skipped == "SKIPPED /d/a"
+    let conflict = op_include_text("copy", "CONFLICT /d/a\n", 4u64)
+    assert conflict == "CONFLICT /d/a"
+    let props = op_include_text("properties", "size=1\ntype=file\n", 0u64)
+    assert props == "size=1\ntype=file\n"
+}

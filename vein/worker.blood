@@ -725,6 +725,21 @@ fn action_op(code: u64) -> str {
     if code == 0u64 { "open" } else if code == 1u64 { "choose" } else if code == 2u64 { "edit" } else if code == 3u64 { "rename" } else if code == 4u64 { "trash" } else if code == 6u64 { "extract" } else if code == 7u64 { "mount" } else if code == 8u64 { "restore" } else if code == 9u64 { "empty-trash" } else if code == 10u64 { "restore-all" } else if code == 11u64 { "delete" } else { "" }
 }
 
+fn op_include_text(op: str, output: str, st: u64) -> str {
+    if op == "copy" || op == "move" {
+        let kept: Vec<str> = []
+        for line in std.text.split(output.clone(), "\n") {
+            let t = line.trim()
+            if t.starts_with("COPIED ") || t.starts_with("MOVED ") || t.starts_with("SKIPPED ") || t.starts_with("CONFLICT ") {
+                kept.push(t.clone())
+            }
+        }
+        return std.text.join(kept, "\n")
+    }
+    if op == "properties" || st == 4u64 { return output.clone() }
+    ""
+}
+
 fn svc_op(res_w: i32, parts: Vec<str>, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let op = w_tok(parts.clone(), 2u64)
     let conflict = w_tok(parts.clone(), 5u64)
@@ -761,7 +776,7 @@ fn svc_op(res_w: i32, parts: Vec<str>, req: u64) needs { std.sys.Fs, std.sys.Pro
         }
         let output = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" } }
         let st = if output.status is std.sys.Exit.Code { code: 0 } { 0u64 } else if output.status is std.sys.Exit.Code { code: 2 } { 2u64 } else if output.status is std.sys.Exit.Code { code: 4 } { 4u64 } else { 1u64 }
-        let include = if op == "properties" || st == 4u64 { output.stdout.clone() } else { "" }
+        let include = op_include_text(op.clone(), output.stdout.clone(), st)
         let _ = send_pipe_line(res_w, "OP_DONE ${req} ${st} ${b64(include)} ${b64(output.stderr.clone())}\n")
         return
     }
