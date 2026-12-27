@@ -751,3 +751,74 @@ test "vein v06 thumbnail cache obeys limits and setting parser" {
         assert pngs <= 1u64
     }
 }
+
+fn v061_ui_on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    if msg is .Action(code) {
+        if code >= 20u64 && code <= 22u64 { let _ = handle_clipboard_action(mut app, code) }
+    } else if msg is .ConflictChoice(choice) {
+        resolve_conflict_choice(mut app, choice)
+    } else if msg is .CancelOp {
+        request_cancel(mut app)
+    } else {
+        update(mut app, msg)
+    }
+    cmds
+}
+
+test "vein v061 headless interactive copy paste move cancel conflict" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/work")?
+        std.sys.Fs.create_dir("/runop")?
+        let app = App { async_on: true, svc_dead: false, opdir: "/runop", win_w: 990.0, win_h: 700.0 }
+        let s = State { path: "/work", list: true, selected: "a.txt" }
+        s.rows.push(std.sys.DirEntry { name: "a.txt", kind: .File })
+        s.picked.push("a.txt")
+        app.tabs.push(move s)
+        let w = ui.Scene.open<Msg>(64u64, 990.0, 700.0)
+        w.prefer(ui.MotionPref.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        w.input_with(mut app, ui.Input.Key { key: .Char { ch: 99u32 }, mods: ui.Mods { cmd: true } }, draw, v061_ui_on)
+        assert app.clipboard.len() == 1u64 && app.clip_mode == "copy" && app.svc_outbox.len() == 0u64
+        w.input_with(mut app, ui.Input.Key { key: .Char { ch: 118u32 }, mods: ui.Mods { cmd: true } }, draw, v061_ui_on)
+        assert app.op_jobs.len() == 1u64 && app.svc_outbox.len() == 1u64
+        let req = app.op_jobs[0].req
+        let toks = std.text.split(app.svc_outbox[0].clone(), " ")
+        assert toks[2] == "copy"
+        handle_op_start(mut app, req)
+        assert app.op_active_req == req
+        handle_op_done(mut app, req, "4", b64("CONFLICT /work/a.txt"), "")
+        assert app.tabs[0].conflict_open && app.conflict_job.kind == "copy"
+        w.invalidate()
+        let _ = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        let keep = ui.key("root_stack").child("modal").child("modal_layer").child("modal_panel").child("conflict_actions").child("conflict_keep")
+        assert w.rect_of(keep) is .Some(_)
+        w.input_with(mut app, .Activate { id: keep }, draw, v061_ui_on)
+        assert !app.tabs[0].conflict_open
+        assert app.op_jobs.len() == 1u64
+        assert app.svc_outbox.len() == 2u64
+        let req2 = app.op_jobs[0].req
+        let toks2 = std.text.split(app.svc_outbox[1].clone(), " ")
+        assert toks2[2] == "copy" && toks2[5] == "rename"
+        handle_op_start(mut app, req2)
+        w.invalidate()
+        let _ = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        let cancel_btn = ui.key("root_stack").child("app").child("op_banner").child("op_cancel_btn")
+        w.input_with(mut app, .Activate { id: cancel_btn }, draw, v061_ui_on)
+        assert app.op_cancelling
+        let ctext = std.sys.Fs.read_text("/runop/op-${req2}.cancel") ?? ""
+        assert ctext == "1"
+        handle_op_done(mut app, req2, "2", "", "")
+        assert app.op_active_req == 0u64 && app.tabs[0].notice != ""
+        w.input_with(mut app, ui.Input.Key { key: .Char { ch: 120u32 }, mods: ui.Mods { cmd: true } }, draw, v061_ui_on)
+        assert app.clip_mode == "cut"
+        w.input_with(mut app, ui.Input.Key { key: .Char { ch: 118u32 }, mods: ui.Mods { cmd: true } }, draw, v061_ui_on)
+        assert app.op_jobs.len() == 1u64 && app.svc_outbox.len() == 3u64
+        let toks3 = std.text.split(app.svc_outbox[2].clone(), " ")
+        assert toks3[2] == "move"
+        let req3 = app.op_jobs[0].req
+        handle_op_start(mut app, req3)
+        handle_op_done(mut app, req3, "1", "", b64("fuente cambiada; no se eliminó"))
+        assert app.op_active_req == 0u64 && app.tabs[0].notice != "" && app.tabs[0].notice != "Moviendo: listo"
+    }
+}

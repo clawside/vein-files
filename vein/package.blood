@@ -1,7 +1,7 @@
 Package {
     name: "vein"
     src: "."
-    version: "0.6.0-pre-alpha"
+    version: "0.6.1-pre-alpha"
     entry: "vein.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }]
     ffi: Ffi { symbols: ["setenv"] }

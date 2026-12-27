@@ -3,7 +3,7 @@
 <img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
-[![VERSION](https://img.shields.io/badge/VERSION-0.6.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha)
+[![VERSION](https://img.shields.io/badge/VERSION-0.6.1--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PRE--ALPHA-DC1F3A?style=flat-square&labelColor=1b1d21)
@@ -17,7 +17,16 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> **0.6.0-pre-alpha** is the current development cycle: stability and concurrency hardening (bounded queues, non-blocking partial writes, budgeted response processing, worker shutdown without deadlock, separate local and network/service workers), real file management (copy/cut/paste, duplicate, move, new folder/file, multi-selection, properties, eject, bookmarks, async search, sorting), a persistent FreeDesktop thumbnail cache with configurable limits, and local validation/release scripts with no GitHub Actions dependency. Prebuilt testing packages are attached to the [v0.6.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha); validate them against your desktop before relying on this pre-alpha for irreplaceable files. Earlier v0.5.0 and v0.4.0 builds remain available.
+> **0.6.1-pre-alpha** is a security and data-integrity update over 0.6.0-pre-alpha. It fixes two critical data-loss paths: refusing copy/move onto an ancestor folder (including symlink/bind aliases and multi-source batches), and verifying source identities, metadata, and SHA-256 content before deleting a cross-filesystem move source. Recursive deletion now refuses mount points and never swallows open/delete errors; writes and commits are fsynced; mode, timestamps, ownership (best effort), symlinks, and user/POSIX-ACL xattrs are preserved and verified. Local validation remains script-only (no GitHub Actions). Prebuilt testing packages are attached to the [v0.6.1-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha); validate them against your desktop before relying on this pre-alpha for irreplaceable files.
+
+## What's new in 0.6.1 pre-alpha (security and data integrity)
+
+- **Ancestor overwrite fix.** Copy/move targets are validated against all sources before any conflict prompt or write. A target equal to or an ancestor of any source (for example copying `outer/outer` into `outer` with overwrite) is rejected, as are symlink targets resolving to an ancestor/source, shared directory inodes through symlink or bind mounts, targets inside a source tree, and multi-source batches with cross-source ancestor relationships. The same checks run again per item before work starts.
+- **Robust cross-filesystem move verification.** The copy records per-entry type, mode, size, mtime/ctime, device/inode, link count, owner, symlink target, and SHA-256 content hashes. Before commit the source is re-verified against that manifest and the destination temp tree is hashed and compared. After commit, the source is verified again and atomically renamed to a hidden `.vein-moved-*` quarantine entry in the same directory, verified once more, and only then deleted. If anything changed or is uncertain (including a same-size/same-mtime replacement), the source is kept at its original name or the quarantine entry, the operation returns an error, and no `MOVED` line is emitted. Verification runs on the whole tree; destination keeps the safe copy.
+- **Deletion and mount safety.** Recursive deletion checks every directory's device against its parent and refuses `/proc/self/mountinfo` mount points (including bind aliases), so deleting or overwriting a folder cannot descend into mounted filesystems. Open/delete errors are no longer swallowed: a failed recursive delete raises before `delete_item`/`empty_trash` can report success, and Trash/source dirs are fsynced.
+- **Durability and recovery.** Copied files are fsynced before close and metadata is flushed; directories are fsynced after their children and after renames/commits; temp entries include the helper PID and are cleaned only when their owner process is dead. `.vein-backup-*` and `.vein-moved-*` entries are deliberately retained for recovery after interruptions; failed fsync or a failed backup cleanup raises without printing success. `make_dir`, `touch`, rename, restore, delete, and Trash operations fsync their parent directories.
+- **Metadata.** Regular files and directories preserve mode bits, nanosecond mtime/atime, owner/group when permitted (otherwise clearing EPERM only), and user/POSIX-ACL extended attributes when supported; destination metadata and xattrs are verified against the source manifest. Symlinks preserve targets and timestamps. Copy and restore paths share this verifier; Trash cross-device restores also verify and fsync.
+- **Regression coverage.** 44 Python tests (including ancestor overwrite by path, symlink alias, multi-source, target symlink to ancestor, cross-FS same-size/same-mtime source mutation, mutation during copy, mount-point refusal during copy/move/delete/overwrite, fsync failure with no success, stale temp recovery, xattr preservation, non-swallowed delete errors, and buffered result lines on partial multi-source failure) and 43 Blood tests (new headless interactive Scene flow: Ctrl+C/Ctrl+V, conflict modal Keep-both activation, Cancel button, Ctrl+X/Ctrl+V move, and error status never reported as done).
 
 ## What's new in 0.6.0 pre-alpha
 
@@ -71,15 +80,15 @@ Press **Enter** to navigate. The field selects all its text with **Ctrl+A** and 
 
 ## Quick start
 
-Prebuilt **testing** binaries for Linux are available on the [v0.6.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.0-pre-alpha):
+Prebuilt **testing** binaries for Linux are available on the [v0.6.1-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.6.1-pre-alpha):
 
 | Package | Install / run |
 | --- | --- |
-| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.6.0-1.fc44.x86_64.rpm` |
-| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.6.0-1_amd64.deb` |
-| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.6.0-x86_64.AppImage && ./vein-files-0.6.0-x86_64.AppImage` |
+| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.6.1-1.fc44.x86_64.rpm` |
+| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.6.1-1_amd64.deb` |
+| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.6.1-x86_64.AppImage && ./vein-files-0.6.1-x86_64.AppImage` |
 
-These are early pre-alpha testing builds (AppImage metadata reports `0.6.0-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
+These are early pre-alpha testing builds (AppImage metadata reports `0.6.1-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
@@ -112,12 +121,12 @@ To reopen the app from the project folder, run `./vein-files`.
 
 ```bash
 bash scripts/check.sh         # pinned Blood check + Python compile + bash -n; report in reports/
-bash scripts/test.sh          # Blood 42 tests + Python helper 32 tests; report in reports/
+bash scripts/test.sh          # Blood 43 tests + Python helper 44 tests; report in reports/
 bash scripts/benchmark.sh      # optional benchmark (needs Fedora/Hyprland; see tools/bench/README.md)
 ```
 
-- **Blood:** 42/42 tests pass, and the binary builds. Regressions cover bounded virtualization, wheel scrolling, thumbnail priority/eviction, worker cancellation/generation, bounded queues, partial non-blocking writes, worker disconnect recovery, tab-close cancellation, sidebar place identities, sorting, bookmarks, modal rendering, operation job state, and persistent thumbnail cache metadata/invalidation/limits.
-- **Python helper:** 32/32 tests pass. Headless tests cover rename, Trash/restore/authorization/cross-device restore, archives, AppImage inspection, ISO cleanup, timeouts, network configuration, secure copy/move/duplicate/mkdir/touch, traversal/symlink/self-copy/root rejection, conflict policies, cancellation cleanup, properties, search, eject, and progress/cancel flags.
+- **Blood:** 43/43 tests pass, and the binary builds. Regressions cover bounded virtualization, wheel scrolling, thumbnail priority/eviction, worker cancellation/generation, bounded queues, partial non-blocking writes, worker disconnect recovery, tab-close cancellation, sidebar place identities, sorting, bookmarks, modal rendering, operation job state, persistent thumbnail cache validation/limits, and the headless interactive copy/paste/conflict/cancel/move keyboard-and-click flow.
+- **Python helper:** 44/44 tests pass. Headless tests cover rename, Trash/restore/authorization/cross-device restore, archives, AppImage inspection, ISO cleanup, timeouts, network configuration, secure copy/move/duplicate/mkdir/touch, traversal/symlink/self-copy/root/ancestor rejection, conflict policies, cancellation cleanup, properties, search, eject, progress/cancel flags, mount-point refusal, fsync failure without success, stale temp recovery, metadata/xattr preservation, and cross-filesystem source mutation detection (including same-size/same-mtime replacement and mutation during copy).
 - **No GitHub Actions:** the former workflow file was removed; all validation runs through `scripts/*.sh` locally.
 - **Runtime checks:** live inotify refresh, Matugen palette replacement/restoration, image preview, 50,000-entry navigation, virtualized thumbnail loading, no NVIDIA file descriptors, and helper CLI copy/progress/cancel flows.
 

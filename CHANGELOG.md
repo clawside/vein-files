@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.1-pre-alpha — 2026-12-27
+
+### Security and data-integrity fixes
+- Refuse copy/move when the destination is the source or an ancestor of any source (including multi-source batches), when the destination lies inside a source, when a destination symlink resolves to a source/ancestor, or when a destination directory shares an inode/alias with a source ancestor (symlink or bind mount). Applies to overwrite and all conflict policies before prompting or writing.
+- Cross-filesystem move now records a complete manifest (type, mode, size, mtime/ctime, dev/ino, nlink, owner, symlink target, SHA-256) during the copy, verifies both source and destination temp tree before commit, verifies the source again after commit, atomically quarantines it as `.vein-moved-*`, verifies the quarantine, and only then deletes it. Any mismatch (including same-size/same-mtime content changes) keeps the original and returns an error without `MOVED`; the destination becomes a safe duplicate.
+- Recursive deletion refuses mount points/bind mounts and filesystem boundary crossings; open/delete errors are no longer swallowed, so `delete_item`/`empty_trash` cannot report success on a partial delete. Trash-internal deletions and restores fsync their directories.
+- Durability: fsync per copied file before close, fsync directories after children/metadata and after renames/commits, fsync parent on mkdir/touch/rename/restore/delete; fsync/backup cleanup errors raise without success. Stale `.vein-copy`/`.vein-move`/`.vein-restore` temp entries are cleaned only when their owner PID is dead; backups and quarantined moved sources are retained for recovery.
+- Metadata: preserve mode bits, nanosecond atime/mtime, ownership when permitted, symlink targets/timestamps, and user/POSIX-ACL xattrs when supported, and verify them in the destination manifest. Source xattrs are included in identity checks.
+- Trash cross-device restores use the verified copy engine and fsync before removing the Trash source; archive-extraction cleanup no longer uses `shutil.rmtree`.
+
+### Tests and validation
+- Python helper: 44 tests (12 new regression tests covering both critical audit findings, aliases/multi-source, mount guards, durability failure, stale temp recovery, xattrs, delete errors, and suppression of success output on partial multi-source failure).
+- Blood: 43 tests including a headless `ui.Scene` interactive flow for Ctrl+C/Ctrl+V, conflict-modal Keep both click, operation Cancel button, Ctrl+X/Ctrl+V move, and incomplete-status notices. No desktop window was opened during validation; no GitHub Actions.
+
 ## 0.6.0-pre-alpha — 2026-12-27
 
 ### Stability and concurrency

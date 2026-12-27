@@ -2378,16 +2378,43 @@ fn save_bookmarks(s: State) needs { std.sys.Fs } {
     let _ = try { std.sys.Fs.write(std.path.join(s.config.clone(), "bookmarks"), bytes)?; true } catch { std.sys.IoError { .. } => false }
 }
 
-fn handle_app_action(mut app: App, code: u64) needs { std.sys.Fs, std.sys.Process } {
-    if app.tabs.len() == 0u64 { return }
+fn request_cancel(mut app: App) needs { std.sys.Fs } {
+    if app.op_active_req != 0u64 && !app.op_cancelling {
+        let req = app.op_active_req
+        if job_index(app, req) is .Some(i) {
+            let cfile = app.op_jobs[i].cancel.clone()
+            let flag: Vec<u8> = [49u8]
+            let _ = try { std.sys.Fs.write(cfile, flag)?; true } catch { std.sys.IoError { .. } => false }
+            app.op_cancelling = true
+            if app.tabs.len() > 0u64 {
+                let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
+                app.tabs[ai].notice = txt(app.tabs[ai].english, "Cancelando operación…", "Cancelling operation…")
+            }
+        }
+    }
+}
+
+fn resolve_conflict_choice(mut app: App, choice: u8) needs { std.sys.Fs } {
     let ix = app.active
-    if app.tabs[ix].dialog != 0u8 || app.tabs[ix].props_open || app.tabs[ix].conflict_open { return }
+    if ix >= app.tabs.len() || !app.tabs[ix].conflict_open { return }
+    app.tabs[ix].conflict_open = false
+    if choice >= 3u8 { return }
+    let policy = if choice == 0u8 { "overwrite" } else if choice == 1u8 { "skip" } else { "rename" }
+    let job = app.conflict_job.clone()
+    if job.kind != "" { start_op(mut app, job.kind.clone(), job.dest.clone(), job.sources.clone(), policy) }
+}
+
+fn handle_clipboard_action(mut app: App, code: u64) -> bool needs { std.sys.Fs } {
+    if app.tabs.len() == 0u64 { return false }
+    if code < 20u64 || code > 22u64 { return false }
+    let ix = app.active
+    if app.tabs[ix].dialog != 0u8 || app.tabs[ix].props_open || app.tabs[ix].conflict_open { return true }
     let english = app.tabs[ix].english
     app.tabs[ix].menu = false
     app.tabs[ix].blank_menu = false
     let paths = selected_paths(app)
     if code == 20u64 || code == 21u64 {
-        if paths.len() == 0u64 { return }
+        if paths.len() == 0u64 { return true }
         app.clipboard = paths.clone()
         app.clip_mode = if code == 20u64 { "copy" } else { "cut" }
         let n = paths.len()
@@ -2396,15 +2423,27 @@ fn handle_app_action(mut app: App, code: u64) needs { std.sys.Fs, std.sys.Proces
         } else {
             app.tabs[ix].notice = txt(english, "Cortados ${n} elemento(s).", "Cut ${n} item(s).")
         }
-        return
+        return true
     }
-    if code == 22u64 {
-        if app.clipboard.len() == 0u64 {
-            app.tabs[ix].notice = txt(english, "El portapapeles está vacío.", "Clipboard is empty.")
-            return
-        }
-        let kind = if app.clip_mode == "cut" { "move" } else { "copy" }
-        start_op(mut app, kind, app.tabs[ix].path.clone(), app.clipboard.clone(), "")
+    if app.clipboard.len() == 0u64 {
+        app.tabs[ix].notice = txt(english, "El portapapeles está vacío.", "Clipboard is empty.")
+        return true
+    }
+    let kind = if app.clip_mode == "cut" { "move" } else { "copy" }
+    start_op(mut app, kind, app.tabs[ix].path.clone(), app.clipboard.clone(), "")
+    true
+}
+
+fn handle_app_action(mut app: App, code: u64) needs { std.sys.Fs, std.sys.Process } {
+    if app.tabs.len() == 0u64 { return }
+    let ix = app.active
+    if app.tabs[ix].dialog != 0u8 || app.tabs[ix].props_open || app.tabs[ix].conflict_open { return }
+    let english = app.tabs[ix].english
+    app.tabs[ix].menu = false
+    app.tabs[ix].blank_menu = false
+    let paths = selected_paths(app)
+    if code >= 20u64 && code <= 22u64 {
+        let _ = handle_clipboard_action(mut app, code)
         return
     }
     if code == 23u64 {
@@ -2613,29 +2652,11 @@ fn on(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         }
     }
     if msg is .CancelOp {
-        if app.op_active_req != 0u64 && !app.op_cancelling {
-            let req = app.op_active_req
-            if job_index(app, req) is .Some(i) {
-                let cfile = app.op_jobs[i].cancel.clone()
-                let flag: Vec<u8> = [49u8]
-                let _ = try { std.sys.Fs.write(cfile, flag)?; true } catch { std.sys.IoError { .. } => false }
-                app.op_cancelling = true
-                if app.tabs.len() > 0u64 {
-                    let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
-                    app.tabs[ai].notice = txt(app.tabs[ai].english, "Cancelando operación…", "Cancelling operation…")
-                }
-            }
-        }
+        request_cancel(mut app)
         return
     }
     if msg is .ConflictChoice(choice) {
-        let ix = app.active
-        if ix >= app.tabs.len() || !app.tabs[ix].conflict_open { return }
-        app.tabs[ix].conflict_open = false
-        if choice >= 3u8 { return }
-        let policy = if choice == 0u8 { "overwrite" } else if choice == 1u8 { "skip" } else { "rename" }
-        let job = app.conflict_job.clone()
-        if job.kind != "" { start_op(mut app, job.kind.clone(), job.dest.clone(), job.sources.clone(), policy) }
+        resolve_conflict_choice(mut app, choice)
         return
     }
     if msg is .Sort(key) {
