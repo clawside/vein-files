@@ -1,0 +1,380 @@
+{
+  "meta": {
+    "schema": "vein-bench-v1",
+    "harness_version": "1.0",
+    "label": "smoke-after",
+    "started_at": "2026-12-27T12:03:18-0400",
+    "finished_at": "2026-12-27T12:03:32-0400",
+    "hostname": "fedora",
+    "kernel": "7.3.11-200.fc44.x86_64",
+    "os": "Linux-7.3.11-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "meminfo": "MemTotal:       16052396 kB",
+    "hyprland_version": "Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2).",
+    "wayland_display": "wayland-1",
+    "runtime_dir": "/run/user/1000",
+    "hyprland_signature": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603",
+    "monitor": {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1
+    },
+    "workspace": "5",
+    "vein_binary": "/home/clawside/bench-bin-after/vein-files",
+    "vein_sha256": "1d925e92cca7c8ea02247563e91fd319023e14595d754bdb91d62dc9f022b75f",
+    "thunar_version": "thunar 4.20.9 (Xfce 4.20)",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "python": "3.14.11",
+    "loadavg_start": [
+      14.02,
+      5.47,
+      3.51
+    ],
+    "initial_active_workspace": "2",
+    "raw_json": "/home/clawside/bench/results-smoke-after.json",
+    "markdown": "/home/clawside/bench/results-smoke-after.md",
+    "conditions": {
+      "cold": "fresh process; every file under the case dir passed through os.posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); directory fadvise attempted; system libraries, previous app pages, inode/dentry caches and thumbnails (except bench-image thumbnails for images cold runs) are NOT dropped (no root).",
+      "warm": "fresh process launched immediately after the previous sample closed and its window disappeared, with warm page cache.",
+      "map": "wall time from just before fork/exec (Popen) until `hyprctl clients -j` reports mapped=true for the launched PID in the expected window class (and workspace 5 / 1896x1010 geometry).",
+      "settle": "after map: RSS must stay within max(256 kB, 0.5%) over a trailing 1.0 s window AND process CPU must be <= 30% of one core over a trailing 0.5 s window; minimum 1.0 s after map. Poll interval 50 ms.",
+      "idle": "5.0 s immediately after settle, window focused on workspace 5, cursor parked at the desktop gap; RSS from /proc/PID/status VmRSS, CPU from /proc/PID/stat utime+stime (main process only, children excluded).",
+      "tab_cycles": "fresh warm launch, settle as above; Vein: left click + at (393,81), left click active tab x at (511,82) when 2 tabs; Thunar: Ctrl+T / Ctrl+W via uinput virtual keyboard; state transitions detected from region screenshots (grim, cursor parked outside region). 10 cycles. uinput mouse/keyboard need no root (ACL on /dev/uinput).",
+      "measurement_note": "All launches on dedicated persistent workspace 5 on the 1920x1080 laptop display via SSH; window tiled at 1896x1010. Shared desktop background load (Firefox, Spotify, Hermes, etc.) was NOT quiesced; loadavg is recorded. One app instance at a time; only this harness's PIDs are terminated."
+    },
+    "background_processes_note": "Shared laptop desktop; unrelated Firefox/Spotify/Hermes/qs processes were running. See loadavg_start/finish and raw sample loadavg.",
+    "data_stats": {
+      "txt-100": {
+        "path": "/home/clawside/bench-data/txt-100",
+        "exists": true,
+        "count": 100,
+        "bytes": 1890,
+        "exts": {
+          ".txt": 100
+        }
+      },
+      "txt-1000": {
+        "path": "/home/clawside/bench-data/txt-1000",
+        "exists": true,
+        "count": 1000,
+        "bytes": 19890,
+        "exts": {
+          ".txt": 1000
+        }
+      },
+      "txt-10000": {
+        "path": "/home/clawside/bench-data/txt-10000",
+        "exists": true,
+        "count": 10000,
+        "bytes": 208890,
+        "exts": {
+          ".txt": 10000
+        }
+      },
+      "txt-50000": {
+        "path": "/home/clawside/bench-data/txt-50000",
+        "exists": true,
+        "count": 50000,
+        "bytes": 1088890,
+        "exts": {
+          ".txt": 50000
+        }
+      },
+      "images": {
+        "path": "/home/clawside/bench-data/images",
+        "exists": true,
+        "count": 800,
+        "bytes": 16498720,
+        "exts": {
+          ".jpg": 400,
+          ".png": 400
+        }
+      }
+    },
+    "loadavg_end": [
+      11.07,
+      5.24,
+      3.47
+    ]
+  },
+  "config": {
+    "vein_bin": "/home/clawside/bench-bin-after/vein-files",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "output": "/home/clawside/bench/results-smoke-after.json",
+    "markdown": "/home/clawside/bench/results-smoke-after.md",
+    "label": "smoke-after",
+    "apps": [
+      "vein"
+    ],
+    "cases": [
+      "txt-100"
+    ],
+    "samples_small": 1,
+    "samples_large": 1,
+    "tab_cycles": 10,
+    "tab_case": "txt-1000",
+    "timeout": 45.0,
+    "skip_startup": false,
+    "skip_tabs": true,
+    "resume": false,
+    "hypr_sig": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603"
+  },
+  "data": {},
+  "startup": [
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T12:03:18-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        14.02,
+        5.47,
+        3.51
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0005,
+        "files_fadvised": 100,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/bench/logs/run-vein-txt-100-cold-1.log",
+      "pid": 810793,
+      "launch_cmd": [
+        "/home/clawside/bench-bin-after/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798387399.2486537,
+      "map_s": 0.1625,
+      "map_ms": 162.5,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1799,
+      "settle_after_map_s": 1.0173,
+      "rss_map_kb": null,
+      "rss_settle_kb": 88824,
+      "rss_settle_mb": 86.74,
+      "hwm_settle_kb": 88824,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 300,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 88824,
+      "rss_idle_end_kb": 88824,
+      "rss_idle_mb": 86.74,
+      "hwm_idle_end_kb": 88824,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.08,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:03:25-0400",
+      "loadavg_end": [
+        12.9,
+        5.38,
+        3.49
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T12:03:25-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        12.9,
+        5.38,
+        3.49
+      ],
+      "log": "/home/clawside/bench/logs/run-vein-txt-100-warm-1.log",
+      "pid": 810912,
+      "launch_cmd": [
+        "/home/clawside/bench-bin-after/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798387406.1237638,
+      "map_s": 0.1282,
+      "map_ms": 128.2,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1422,
+      "settle_after_map_s": 1.014,
+      "rss_map_kb": null,
+      "rss_settle_kb": 89036,
+      "rss_settle_mb": 86.95,
+      "hwm_settle_kb": 89036,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 320,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 89036,
+      "rss_idle_end_kb": 89036,
+      "rss_idle_mb": 86.95,
+      "hwm_idle_end_kb": 89036,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.063,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:03:32-0400",
+      "loadavg_end": [
+        11.07,
+        5.24,
+        3.47
+      ]
+    }
+  ],
+  "tabs": [],
+  "invalid_attempts": [],
+  "summary": {
+    "startup": {
+      "vein": {
+        "txt-100": {
+          "cold": {
+            "n_total": 1,
+            "n_ok": 1,
+            "statuses": {
+              "ok": 1
+            },
+            "map_s": {
+              "n": 1,
+              "median": 0.1625,
+              "min": 0.1625,
+              "max": 0.1625
+            },
+            "settle_s": {
+              "n": 1,
+              "median": 1.1799,
+              "min": 1.1799,
+              "max": 1.1799
+            },
+            "rss_settle_mb": {
+              "n": 1,
+              "median": 86.74,
+              "min": 86.74,
+              "max": 86.74
+            },
+            "idle_cpu_pct": {
+              "n": 1,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 1,
+              "median": 86.74,
+              "min": 86.74,
+              "max": 86.74
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 1,
+            "n_ok": 1,
+            "statuses": {
+              "ok": 1
+            },
+            "map_s": {
+              "n": 1,
+              "median": 0.1282,
+              "min": 0.1282,
+              "max": 0.1282
+            },
+            "settle_s": {
+              "n": 1,
+              "median": 1.1422,
+              "min": 1.1422,
+              "max": 1.1422
+            },
+            "rss_settle_mb": {
+              "n": 1,
+              "median": 86.95,
+              "min": 86.95,
+              "max": 86.95
+            },
+            "idle_cpu_pct": {
+              "n": 1,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 1,
+              "median": 86.95,
+              "min": 86.95,
+              "max": 86.95
+            },
+            "focus_ok_all": true
+          }
+        }
+      }
+    },
+    "tabs": {}
+  }
+}

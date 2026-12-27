@@ -1,0 +1,2992 @@
+{
+  "meta": {
+    "schema": "vein-bench-v1",
+    "harness_version": "1.0",
+    "label": "v0.6.0-startup",
+    "started_at": "2026-12-27T13:08:40-0400",
+    "finished_at": "2026-12-27T13:12:10-0400",
+    "hostname": "fedora",
+    "kernel": "7.3.11-200.fc44.x86_64",
+    "os": "Linux-7.3.11-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "meminfo": "MemTotal:       16052396 kB",
+    "hyprland_version": "Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2).",
+    "wayland_display": "wayland-1",
+    "runtime_dir": "/run/user/1000",
+    "hyprland_signature": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603",
+    "monitor": {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1
+    },
+    "workspace": "5",
+    "vein_binary": "/home/clawside/Projects/vein-files/vein-files",
+    "vein_sha256": "f6c7a645838666fcf1d9305ff583f24f176273bce60b6dda61bb9443842bf8e2",
+    "thunar_version": "thunar 4.20.9 (Xfce 4.20)",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/Projects/vein-files/tools/bench",
+    "log_dir": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup",
+    "python": "3.14.11",
+    "loadavg_start": [
+      2.05,
+      2.68,
+      3.81
+    ],
+    "initial_active_workspace": "1",
+    "raw_json": "/home/clawside/Projects/vein-files/bench-results/bench-20261227T170839Z-v0.6.0-startup.json",
+    "markdown": "/home/clawside/Projects/vein-files/bench-results/bench-20261227T170839Z-v0.6.0-startup.md",
+    "conditions": {
+      "cold": "fresh process; every file under the case dir passed through os.posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); directory fadvise attempted; system libraries, previous app pages, inode/dentry caches and thumbnails (except bench-image thumbnails for images cold runs) are NOT dropped (no root).",
+      "warm": "fresh process launched immediately after the previous sample closed and its window disappeared, with warm page cache.",
+      "map": "wall time from just before fork/exec (Popen) until `hyprctl clients -j` reports mapped=true for the launched PID in the expected window class (and workspace 5 / 1896x1010 geometry).",
+      "settle": "after map: RSS must stay within max(256 kB, 0.5%) over a trailing 1.0 s window AND process CPU must be <= 30% of one core over a trailing 0.5 s window; minimum 1.0 s after map. Poll interval 50 ms.",
+      "idle": "5.0 s immediately after settle, window focused on workspace 5, cursor parked at the desktop gap; RSS from /proc/PID/status VmRSS, CPU from /proc/PID/stat utime+stime (main process only, children excluded).",
+      "tab_cycles": "fresh warm launch, settle as above; Vein: left click + at (393,81), left click active tab x at (511,82) when 2 tabs; Thunar: Ctrl+T / Ctrl+W via uinput virtual keyboard; state transitions detected from region screenshots (grim, cursor parked outside region). 10 cycles. uinput mouse/keyboard need no root (ACL on /dev/uinput).",
+      "measurement_note": "All launches on dedicated persistent workspace 5 on the 1920x1080 laptop display via SSH; window tiled at 1896x1010. Shared desktop background load (Firefox, Spotify, Hermes, etc.) was NOT quiesced; loadavg is recorded. One app instance at a time; only this harness's PIDs are terminated."
+    },
+    "background_processes_note": "Shared laptop desktop; unrelated Firefox/Spotify/Hermes/qs processes were running. See loadavg_start/finish and raw sample loadavg.",
+    "data_stats": {
+      "txt-100": {
+        "path": "/home/clawside/bench-data/txt-100",
+        "exists": true,
+        "count": 100,
+        "bytes": 1890,
+        "exts": {
+          ".txt": 100
+        }
+      },
+      "txt-1000": {
+        "path": "/home/clawside/bench-data/txt-1000",
+        "exists": true,
+        "count": 1000,
+        "bytes": 19890,
+        "exts": {
+          ".txt": 1000
+        }
+      },
+      "txt-10000": {
+        "path": "/home/clawside/bench-data/txt-10000",
+        "exists": true,
+        "count": 10000,
+        "bytes": 208890,
+        "exts": {
+          ".txt": 10000
+        }
+      },
+      "txt-50000": {
+        "path": "/home/clawside/bench-data/txt-50000",
+        "exists": true,
+        "count": 50000,
+        "bytes": 1088890,
+        "exts": {
+          ".txt": 50000
+        }
+      },
+      "images": {
+        "path": "/home/clawside/bench-data/images",
+        "exists": true,
+        "count": 800,
+        "bytes": 16498720,
+        "exts": {
+          ".jpg": 400,
+          ".png": 400
+        }
+      }
+    },
+    "loadavg_end": [
+      1.64,
+      2.08,
+      3.33
+    ]
+  },
+  "config": {
+    "vein_bin": "/home/clawside/Projects/vein-files/vein-files",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/Projects/vein-files/tools/bench",
+    "log_dir": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup",
+    "output": "/home/clawside/Projects/vein-files/bench-results/bench-20261227T170839Z-v0.6.0-startup.json",
+    "markdown": "/home/clawside/Projects/vein-files/bench-results/bench-20261227T170839Z-v0.6.0-startup.md",
+    "label": "v0.6.0-startup",
+    "apps": [
+      "vein"
+    ],
+    "cases": [
+      "txt-100",
+      "txt-1000",
+      "txt-10000",
+      "txt-50000",
+      "images"
+    ],
+    "samples_small": 3,
+    "samples_large": 3,
+    "tab_cycles": 10,
+    "tab_case": "txt-1000",
+    "timeout": 45.0,
+    "skip_startup": false,
+    "skip_tabs": true,
+    "resume": false,
+    "hypr_sig": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603"
+  },
+  "data": {},
+  "startup": [
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T13:08:40-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        2.05,
+        2.68,
+        3.81
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0004,
+        "files_fadvised": 100,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-cold-1.log",
+      "pid": 894332,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391320.6684933,
+      "map_s": 0.1311,
+      "map_ms": 131.1,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.192,
+      "settle_after_map_s": 1.0609,
+      "rss_map_kb": null,
+      "rss_settle_kb": 89972,
+      "rss_settle_mb": 87.86,
+      "hwm_settle_kb": 89972,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 0,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 89972,
+      "rss_idle_end_kb": 89972,
+      "rss_idle_mb": 87.86,
+      "hwm_idle_end_kb": 89972,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.079,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:08:47-0400",
+      "loadavg_end": [
+        2.13,
+        2.69,
+        3.8
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T13:08:47-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        2.13,
+        2.69,
+        3.8
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-warm-1.log",
+      "pid": 894427,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391327.5341034,
+      "map_s": 0.1305,
+      "map_ms": 130.5,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1953,
+      "settle_after_map_s": 1.0648,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90148,
+      "rss_settle_mb": 88.04,
+      "hwm_settle_kb": 90148,
+      "settle_confirm_cpu_pct": 1.97,
+      "settle_confirm_rss_delta_1s_kb": 28,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90148,
+      "rss_idle_end_kb": 90148,
+      "rss_idle_mb": 88.04,
+      "hwm_idle_end_kb": 90148,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.077,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:08:54-0400",
+      "loadavg_end": [
+        1.87,
+        2.61,
+        3.77
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T13:08:54-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.87,
+        2.61,
+        3.77
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0019,
+        "files_fadvised": 1000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-cold-1.log",
+      "pid": 894577,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391334.4198098,
+      "map_s": 0.1286,
+      "map_ms": 128.6,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1911,
+      "settle_after_map_s": 1.0625,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90824,
+      "rss_settle_mb": 88.7,
+      "hwm_settle_kb": 90824,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0002,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90824,
+      "rss_idle_end_kb": 90824,
+      "rss_idle_mb": 88.7,
+      "hwm_idle_end_kb": 90824,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.068,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:01-0400",
+      "loadavg_end": [
+        1.8,
+        2.59,
+        3.75
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:01-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.8,
+        2.59,
+        3.75
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-warm-1.log",
+      "pid": 894692,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391341.2775514,
+      "map_s": 0.1275,
+      "map_ms": 127.5,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1895,
+      "settle_after_map_s": 1.062,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90916,
+      "rss_settle_mb": 88.79,
+      "hwm_settle_kb": 90916,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90916,
+      "rss_idle_end_kb": 90916,
+      "rss_idle_mb": 88.79,
+      "hwm_idle_end_kb": 90916,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.099,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:07-0400",
+      "loadavg_end": [
+        1.6,
+        2.52,
+        3.72
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:07-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.6,
+        2.52,
+        3.72
+      ],
+      "cache_eviction": {
+        "evict_s": 0.02,
+        "files_fadvised": 10000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-cold-1.log",
+      "pid": 894821,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391348.1906059,
+      "map_s": 0.1279,
+      "map_ms": 127.9,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1904,
+      "settle_after_map_s": 1.0626,
+      "rss_map_kb": null,
+      "rss_settle_kb": 91068,
+      "rss_settle_mb": 88.93,
+      "hwm_settle_kb": 91068,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0006,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 91068,
+      "rss_idle_end_kb": 91068,
+      "rss_idle_mb": 88.93,
+      "hwm_idle_end_kb": 91068,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.094,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:14-0400",
+      "loadavg_end": [
+        1.48,
+        2.47,
+        3.7
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:14-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.48,
+        2.47,
+        3.7
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-warm-1.log",
+      "pid": 894932,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391355.0825264,
+      "map_s": 0.097,
+      "map_ms": 97.0,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.2125,
+      "settle_after_map_s": 1.1155,
+      "rss_map_kb": null,
+      "rss_settle_kb": 91200,
+      "rss_settle_mb": 89.06,
+      "hwm_settle_kb": 91200,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 91200,
+      "rss_idle_end_kb": 91200,
+      "rss_idle_mb": 89.06,
+      "hwm_idle_end_kb": 91200,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.077,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:21-0400",
+      "loadavg_end": [
+        1.36,
+        2.43,
+        3.68
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:21-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.36,
+        2.43,
+        3.68
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0973,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-cold-1.log",
+      "pid": 895071,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391362.0770133,
+      "map_s": 0.0974,
+      "map_ms": 97.4,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.3109,
+      "settle_after_map_s": 1.2135,
+      "rss_map_kb": null,
+      "rss_settle_kb": 92808,
+      "rss_settle_mb": 90.63,
+      "hwm_settle_kb": 92808,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 92808,
+      "rss_idle_end_kb": 92808,
+      "rss_idle_mb": 90.63,
+      "hwm_idle_end_kb": 92808,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.078,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:28-0400",
+      "loadavg_end": [
+        1.3,
+        2.39,
+        3.65
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:28-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.3,
+        2.39,
+        3.65
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-warm-1.log",
+      "pid": 895194,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391369.0623589,
+      "map_s": 0.1269,
+      "map_ms": 126.9,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.4443,
+      "settle_after_map_s": 1.3173,
+      "rss_map_kb": null,
+      "rss_settle_kb": 92540,
+      "rss_settle_mb": 90.37,
+      "hwm_settle_kb": 92540,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0005,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 92540,
+      "rss_idle_end_kb": 92540,
+      "rss_idle_mb": 90.37,
+      "hwm_idle_end_kb": 92540,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.082,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:35-0400",
+      "loadavg_end": [
+        1.19,
+        2.35,
+        3.63
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:35-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.19,
+        2.35,
+        3.63
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0041,
+        "files_fadvised": 800,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 135
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-cold-1.log",
+      "pid": 895329,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391376.1869776,
+      "map_s": 0.1268,
+      "map_ms": 126.8,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.7903,
+      "settle_after_map_s": 1.6634,
+      "rss_map_kb": null,
+      "rss_settle_kb": 94184,
+      "rss_settle_mb": 91.98,
+      "hwm_settle_kb": 94184,
+      "settle_confirm_cpu_pct": 11.84,
+      "settle_confirm_rss_delta_1s_kb": 384,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0004,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 94184,
+      "rss_idle_end_kb": 94184,
+      "rss_idle_mb": 91.98,
+      "hwm_idle_end_kb": 94184,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.07,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:43-0400",
+      "loadavg_end": [
+        1.33,
+        2.33,
+        3.61
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T13:09:43-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.33,
+        2.33,
+        3.61
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-warm-1.log",
+      "pid": 895453,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391383.6342137,
+      "map_s": 0.1275,
+      "map_ms": 127.5,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.3392,
+      "settle_after_map_s": 1.2117,
+      "rss_map_kb": null,
+      "rss_settle_kb": 93368,
+      "rss_settle_mb": 91.18,
+      "hwm_settle_kb": 93368,
+      "settle_confirm_cpu_pct": 1.97,
+      "settle_confirm_rss_delta_1s_kb": 308,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0002,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 93368,
+      "rss_idle_end_kb": 93368,
+      "rss_idle_mb": 91.18,
+      "hwm_idle_end_kb": 93368,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.076,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:50-0400",
+      "loadavg_end": [
+        1.54,
+        2.36,
+        3.61
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T13:09:50-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        1.54,
+        2.36,
+        3.61
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0002,
+        "files_fadvised": 100,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-cold-2.log",
+      "pid": 895579,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391390.6538932,
+      "map_s": 0.1266,
+      "map_ms": 126.6,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1912,
+      "settle_after_map_s": 1.0646,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90056,
+      "rss_settle_mb": 87.95,
+      "hwm_settle_kb": 90056,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 24,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0005,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90056,
+      "rss_idle_end_kb": 90056,
+      "rss_idle_mb": 87.95,
+      "hwm_idle_end_kb": 90056,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.077,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:09:57-0400",
+      "loadavg_end": [
+        1.5,
+        2.34,
+        3.6
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T13:09:57-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        1.5,
+        2.34,
+        3.6
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-warm-2.log",
+      "pid": 895707,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391397.5359762,
+      "map_s": 0.1254,
+      "map_ms": 125.4,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1859,
+      "settle_after_map_s": 1.0605,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90260,
+      "rss_settle_mb": 88.14,
+      "hwm_settle_kb": 90260,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 0,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0012,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90260,
+      "rss_idle_end_kb": 90260,
+      "rss_idle_mb": 88.14,
+      "hwm_idle_end_kb": 90260,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.094,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:04-0400",
+      "loadavg_end": [
+        1.49,
+        2.31,
+        3.58
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:04-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.49,
+        2.31,
+        3.58
+      ],
+      "cache_eviction": {
+        "evict_s": 0.002,
+        "files_fadvised": 1000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-cold-2.log",
+      "pid": 895821,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391404.419604,
+      "map_s": 0.0997,
+      "map_ms": 99.7,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1609,
+      "settle_after_map_s": 1.0612,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90380,
+      "rss_settle_mb": 88.26,
+      "hwm_settle_kb": 90380,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90380,
+      "rss_idle_end_kb": 90380,
+      "rss_idle_mb": 88.26,
+      "hwm_idle_end_kb": 90380,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.08,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:11-0400",
+      "loadavg_end": [
+        1.45,
+        2.29,
+        3.56
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:11-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.45,
+        2.29,
+        3.56
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-warm-2.log",
+      "pid": 895963,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391411.2612164,
+      "map_s": 0.1231,
+      "map_ms": 123.1,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1871,
+      "settle_after_map_s": 1.064,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90824,
+      "rss_settle_mb": 88.7,
+      "hwm_settle_kb": 90824,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90824,
+      "rss_idle_end_kb": 90824,
+      "rss_idle_mb": 88.7,
+      "hwm_idle_end_kb": 90824,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.078,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:17-0400",
+      "loadavg_end": [
+        1.45,
+        2.26,
+        3.54
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:17-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.45,
+        2.26,
+        3.54
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0188,
+        "files_fadvised": 10000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-cold-2.log",
+      "pid": 896064,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391418.1436548,
+      "map_s": 0.1306,
+      "map_ms": 130.6,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1963,
+      "settle_after_map_s": 1.0657,
+      "rss_map_kb": null,
+      "rss_settle_kb": 91408,
+      "rss_settle_mb": 89.27,
+      "hwm_settle_kb": 91408,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 40,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.001,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 91408,
+      "rss_idle_end_kb": 91408,
+      "rss_idle_mb": 89.27,
+      "hwm_idle_end_kb": 91408,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.085,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:24-0400",
+      "loadavg_end": [
+        1.57,
+        2.28,
+        3.54
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:24-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.57,
+        2.28,
+        3.54
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-warm-2.log",
+      "pid": 896220,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391425.0322347,
+      "map_s": 0.1276,
+      "map_ms": 127.6,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1893,
+      "settle_after_map_s": 1.0617,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90724,
+      "rss_settle_mb": 88.6,
+      "hwm_settle_kb": 90724,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0008,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90724,
+      "rss_idle_end_kb": 90724,
+      "rss_idle_mb": 88.6,
+      "hwm_idle_end_kb": 90724,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.08,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:31-0400",
+      "loadavg_end": [
+        1.53,
+        2.25,
+        3.52
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:31-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.53,
+        2.25,
+        3.52
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0935,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-cold-2.log",
+      "pid": 896323,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391431.9952896,
+      "map_s": 0.1289,
+      "map_ms": 128.9,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.2939,
+      "settle_after_map_s": 1.165,
+      "rss_map_kb": null,
+      "rss_settle_kb": 92748,
+      "rss_settle_mb": 90.57,
+      "hwm_settle_kb": 92748,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0004,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 92748,
+      "rss_idle_end_kb": 92748,
+      "rss_idle_mb": 90.57,
+      "hwm_idle_end_kb": 92748,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.081,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:38-0400",
+      "loadavg_end": [
+        1.59,
+        2.25,
+        3.5
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:38-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.59,
+        2.25,
+        3.5
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-warm-2.log",
+      "pid": 896457,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391438.9546826,
+      "map_s": 0.1297,
+      "map_ms": 129.7,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.2925,
+      "settle_after_map_s": 1.1628,
+      "rss_map_kb": null,
+      "rss_settle_kb": 92692,
+      "rss_settle_mb": 90.52,
+      "hwm_settle_kb": 92692,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 36,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0008,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 92692,
+      "rss_idle_end_kb": 92692,
+      "rss_idle_mb": 90.52,
+      "hwm_idle_end_kb": 92692,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.079,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:45-0400",
+      "loadavg_end": [
+        1.47,
+        2.21,
+        3.49
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:45-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.47,
+        2.21,
+        3.49
+      ],
+      "cache_eviction": {
+        "evict_s": 0.004,
+        "files_fadvised": 800,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 135
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-cold-2.log",
+      "pid": 896569,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391445.9406574,
+      "map_s": 0.1274,
+      "map_ms": 127.4,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.7414,
+      "settle_after_map_s": 1.6139,
+      "rss_map_kb": null,
+      "rss_settle_kb": 94056,
+      "rss_settle_mb": 91.85,
+      "hwm_settle_kb": 94056,
+      "settle_confirm_cpu_pct": 15.79,
+      "settle_confirm_rss_delta_1s_kb": 444,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0008,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 94056,
+      "rss_idle_end_kb": 94056,
+      "rss_idle_mb": 91.85,
+      "hwm_idle_end_kb": 94056,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.093,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:10:53-0400",
+      "loadavg_end": [
+        1.31,
+        2.15,
+        3.45
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T13:10:53-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.31,
+        2.15,
+        3.45
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-warm-2.log",
+      "pid": 896703,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391453.3825397,
+      "map_s": 0.1257,
+      "map_ms": 125.7,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.4385,
+      "settle_after_map_s": 1.3128,
+      "rss_map_kb": null,
+      "rss_settle_kb": 93488,
+      "rss_settle_mb": 91.3,
+      "hwm_settle_kb": 93488,
+      "settle_confirm_cpu_pct": 11.84,
+      "settle_confirm_rss_delta_1s_kb": 456,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0006,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 93488,
+      "rss_idle_end_kb": 93488,
+      "rss_idle_mb": 91.3,
+      "hwm_idle_end_kb": 93488,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.081,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:00-0400",
+      "loadavg_end": [
+        1.21,
+        2.12,
+        3.43
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:00-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        1.21,
+        2.12,
+        3.43
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0002,
+        "files_fadvised": 100,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-cold-3.log",
+      "pid": 896841,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391460.5126078,
+      "map_s": 0.1261,
+      "map_ms": 126.1,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1902,
+      "settle_after_map_s": 1.0641,
+      "rss_map_kb": null,
+      "rss_settle_kb": 89844,
+      "rss_settle_mb": 87.74,
+      "hwm_settle_kb": 89844,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 0,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0005,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 89844,
+      "rss_idle_end_kb": 89844,
+      "rss_idle_mb": 87.74,
+      "hwm_idle_end_kb": 89844,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.072,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:07-0400",
+      "loadavg_end": [
+        1.35,
+        2.13,
+        3.43
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-100",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:07-0400",
+      "folder": "/home/clawside/bench-data/txt-100",
+      "loadavg_start": [
+        1.35,
+        2.13,
+        3.43
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-100-warm-3.log",
+      "pid": 896971,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-100"
+      ],
+      "t_launch_epoch": 1798391467.376959,
+      "map_s": 0.0994,
+      "map_ms": 99.4,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1626,
+      "settle_after_map_s": 1.0633,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90072,
+      "rss_settle_mb": 87.96,
+      "hwm_settle_kb": 90072,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 20,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90072,
+      "rss_idle_end_kb": 90072,
+      "rss_idle_mb": 87.96,
+      "hwm_idle_end_kb": 90072,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.078,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:13-0400",
+      "loadavg_end": [
+        1.52,
+        2.14,
+        3.42
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:13-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.52,
+        2.14,
+        3.42
+      ],
+      "cache_eviction": {
+        "evict_s": 0.002,
+        "files_fadvised": 1000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-cold-3.log",
+      "pid": 897082,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391474.2272522,
+      "map_s": 0.1277,
+      "map_ms": 127.7,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.191,
+      "settle_after_map_s": 1.0633,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90848,
+      "rss_settle_mb": 88.72,
+      "hwm_settle_kb": 90848,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0006,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90848,
+      "rss_idle_end_kb": 90848,
+      "rss_idle_mb": 88.72,
+      "hwm_idle_end_kb": 90848,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.08,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:20-0400",
+      "loadavg_end": [
+        1.64,
+        2.16,
+        3.42
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:20-0400",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "loadavg_start": [
+        1.64,
+        2.16,
+        3.42
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-1000-warm-3.log",
+      "pid": 897215,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-1000"
+      ],
+      "t_launch_epoch": 1798391481.1112351,
+      "map_s": 0.1318,
+      "map_ms": 131.8,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1955,
+      "settle_after_map_s": 1.0637,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90668,
+      "rss_settle_mb": 88.54,
+      "hwm_settle_kb": 90668,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 0,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90668,
+      "rss_idle_end_kb": 90668,
+      "rss_idle_mb": 88.54,
+      "hwm_idle_end_kb": 90668,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.084,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:27-0400",
+      "loadavg_end": [
+        1.62,
+        2.14,
+        3.4
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:27-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.62,
+        2.14,
+        3.4
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0183,
+        "files_fadvised": 10000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-cold-3.log",
+      "pid": 897341,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391488.0252628,
+      "map_s": 0.1246,
+      "map_ms": 124.6,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1874,
+      "settle_after_map_s": 1.0627,
+      "rss_map_kb": null,
+      "rss_settle_kb": 91044,
+      "rss_settle_mb": 88.91,
+      "hwm_settle_kb": 91044,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0006,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 91044,
+      "rss_idle_end_kb": 91044,
+      "rss_idle_mb": 88.91,
+      "hwm_idle_end_kb": 91044,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.092,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:34-0400",
+      "loadavg_end": [
+        1.57,
+        2.12,
+        3.39
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-10000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:34-0400",
+      "folder": "/home/clawside/bench-data/txt-10000",
+      "loadavg_start": [
+        1.57,
+        2.12,
+        3.39
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-10000-warm-3.log",
+      "pid": 897455,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-10000"
+      ],
+      "t_launch_epoch": 1798391494.9168868,
+      "map_s": 0.1299,
+      "map_ms": 129.9,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.1905,
+      "settle_after_map_s": 1.0606,
+      "rss_map_kb": null,
+      "rss_settle_kb": 90980,
+      "rss_settle_mb": 88.85,
+      "hwm_settle_kb": 90980,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 32,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0007,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 90980,
+      "rss_idle_end_kb": 90980,
+      "rss_idle_mb": 88.85,
+      "hwm_idle_end_kb": 90980,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.093,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:41-0400",
+      "loadavg_end": [
+        1.61,
+        2.11,
+        3.38
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:41-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.61,
+        2.11,
+        3.38
+      ],
+      "cache_eviction": {
+        "evict_s": 0.0959,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-cold-3.log",
+      "pid": 897583,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391501.8944583,
+      "map_s": 0.1242,
+      "map_ms": 124.2,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.2865,
+      "settle_after_map_s": 1.1623,
+      "rss_map_kb": null,
+      "rss_settle_kb": 93468,
+      "rss_settle_mb": 91.28,
+      "hwm_settle_kb": 93468,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 40,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0014,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 93468,
+      "rss_idle_end_kb": 93468,
+      "rss_idle_mb": 91.28,
+      "hwm_idle_end_kb": 93468,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.078,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:48-0400",
+      "loadavg_end": [
+        1.91,
+        2.16,
+        3.38
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:48-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        1.91,
+        2.16,
+        3.38
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-txt-50000-warm-3.log",
+      "pid": 897696,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798391508.8734784,
+      "map_s": 0.1253,
+      "map_ms": 125.3,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.438,
+      "settle_after_map_s": 1.3127,
+      "rss_map_kb": null,
+      "rss_settle_kb": 93628,
+      "rss_settle_mb": 91.43,
+      "hwm_settle_kb": 93628,
+      "settle_confirm_cpu_pct": 0.0,
+      "settle_confirm_rss_delta_1s_kb": 40,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0008,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 93628,
+      "rss_idle_end_kb": 93628,
+      "rss_idle_mb": 91.43,
+      "hwm_idle_end_kb": 93628,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.08,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:11:55-0400",
+      "loadavg_end": [
+        1.84,
+        2.14,
+        3.37
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T13:11:55-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.84,
+        2.14,
+        3.37
+      ],
+      "cache_eviction": {
+        "evict_s": 0.004,
+        "files_fadvised": 800,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 135
+      },
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-cold-3.log",
+      "pid": 897847,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391515.995599,
+      "map_s": 0.1272,
+      "map_ms": 127.2,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.8393,
+      "settle_after_map_s": 1.7121,
+      "rss_map_kb": null,
+      "rss_settle_kb": 94620,
+      "rss_settle_mb": 92.4,
+      "hwm_settle_kb": 94620,
+      "settle_confirm_cpu_pct": 15.87,
+      "settle_confirm_rss_delta_1s_kb": 376,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0006,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 94620,
+      "rss_idle_end_kb": 94620,
+      "rss_idle_mb": 92.4,
+      "hwm_idle_end_kb": 94620,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.079,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:12:03-0400",
+      "loadavg_end": [
+        1.78,
+        2.12,
+        3.34
+      ]
+    },
+    {
+      "app": "vein",
+      "case": "images",
+      "kind": "images",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T13:12:03-0400",
+      "folder": "/home/clawside/bench-data/images",
+      "loadavg_start": [
+        1.78,
+        2.12,
+        3.34
+      ],
+      "log": "/home/clawside/Projects/vein-files/bench-results/logs/bench-20261227T170839Z-v0.6.0-startup/run-vein-images-warm-3.log",
+      "pid": 897961,
+      "launch_cmd": [
+        "/home/clawside/Projects/vein-files/vein-files",
+        "/home/clawside/bench-data/images"
+      ],
+      "t_launch_epoch": 1798391523.507606,
+      "map_s": 0.0964,
+      "map_ms": 96.4,
+      "window": {
+        "class": "vein-files",
+        "title": "Vein Files",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 1.3087,
+      "settle_after_map_s": 1.2123,
+      "rss_map_kb": null,
+      "rss_settle_kb": 93472,
+      "rss_settle_mb": 91.28,
+      "hwm_settle_kb": 93472,
+      "settle_confirm_cpu_pct": 3.95,
+      "settle_confirm_rss_delta_1s_kb": 416,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0005,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 93472,
+      "rss_idle_end_kb": 93472,
+      "rss_idle_mb": 91.28,
+      "hwm_idle_end_kb": 93472,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "SIGTERM",
+      "close_s": 0.09,
+      "returncode": -15,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T13:12:10-0400",
+      "loadavg_end": [
+        1.64,
+        2.08,
+        3.33
+      ]
+    }
+  ],
+  "tabs": [],
+  "invalid_attempts": [],
+  "summary": {
+    "startup": {
+      "vein": {
+        "txt-100": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1266,
+              "min": 0.1261,
+              "max": 0.1311
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.1912,
+              "min": 1.1902,
+              "max": 1.192
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 87.86,
+              "min": 87.74,
+              "max": 87.95
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 87.86,
+              "min": 87.74,
+              "max": 87.95
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1254,
+              "min": 0.0994,
+              "max": 0.1305
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.1859,
+              "min": 1.1626,
+              "max": 1.1953
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 88.04,
+              "min": 87.96,
+              "max": 88.14
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 88.04,
+              "min": 87.96,
+              "max": 88.14
+            },
+            "focus_ok_all": true
+          }
+        },
+        "txt-1000": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1277,
+              "min": 0.0997,
+              "max": 0.1286
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.191,
+              "min": 1.1609,
+              "max": 1.1911
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 88.7,
+              "min": 88.26,
+              "max": 88.72
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 88.7,
+              "min": 88.26,
+              "max": 88.72
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1275,
+              "min": 0.1231,
+              "max": 0.1318
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.1895,
+              "min": 1.1871,
+              "max": 1.1955
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 88.7,
+              "min": 88.54,
+              "max": 88.79
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 88.7,
+              "min": 88.54,
+              "max": 88.79
+            },
+            "focus_ok_all": true
+          }
+        },
+        "txt-10000": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1279,
+              "min": 0.1246,
+              "max": 0.1306
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.1904,
+              "min": 1.1874,
+              "max": 1.1963
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 88.93,
+              "min": 88.91,
+              "max": 89.27
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 88.93,
+              "min": 88.91,
+              "max": 89.27
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1276,
+              "min": 0.097,
+              "max": 0.1299
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.1905,
+              "min": 1.1893,
+              "max": 1.2125
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 88.85,
+              "min": 88.6,
+              "max": 89.06
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 88.85,
+              "min": 88.6,
+              "max": 89.06
+            },
+            "focus_ok_all": true
+          }
+        },
+        "txt-50000": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1242,
+              "min": 0.0974,
+              "max": 0.1289
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.2939,
+              "min": 1.2865,
+              "max": 1.3109
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 90.63,
+              "min": 90.57,
+              "max": 91.28
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 90.63,
+              "min": 90.57,
+              "max": 91.28
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1269,
+              "min": 0.1253,
+              "max": 0.1297
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.438,
+              "min": 1.2925,
+              "max": 1.4443
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 90.52,
+              "min": 90.37,
+              "max": 91.43
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 90.52,
+              "min": 90.37,
+              "max": 91.43
+            },
+            "focus_ok_all": true
+          }
+        },
+        "images": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1272,
+              "min": 0.1268,
+              "max": 0.1274
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.7903,
+              "min": 1.7414,
+              "max": 1.8393
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 91.98,
+              "min": 91.85,
+              "max": 92.4
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 91.98,
+              "min": 91.85,
+              "max": 92.4
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.1257,
+              "min": 0.0964,
+              "max": 0.1275
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 1.3392,
+              "min": 1.3087,
+              "max": 1.4385
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 91.28,
+              "min": 91.18,
+              "max": 91.3
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 91.28,
+              "min": 91.18,
+              "max": 91.3
+            },
+            "focus_ok_all": true
+          }
+        }
+      }
+    },
+    "tabs": {}
+  }
+}

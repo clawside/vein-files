@@ -1,0 +1,708 @@
+{
+  "meta": {
+    "schema": "vein-bench-v1",
+    "harness_version": "1.0",
+    "label": "baseline-thunar-50k",
+    "started_at": "2026-12-27T12:10:10-0400",
+    "finished_at": "2026-12-27T12:11:06-0400",
+    "hostname": "fedora",
+    "kernel": "7.3.11-200.fc44.x86_64",
+    "os": "Linux-7.3.11-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "meminfo": "MemTotal:       16052396 kB",
+    "hyprland_version": "Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2).",
+    "wayland_display": "wayland-1",
+    "runtime_dir": "/run/user/1000",
+    "hyprland_signature": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603",
+    "monitor": {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1
+    },
+    "workspace": "5",
+    "vein_binary": "/home/clawside/bench-bin-before/vein-files",
+    "vein_sha256": "f7dd84adf9012adccc7a531e0bfdb431ac08f160b0ba0466a79fef05cb34de1b",
+    "thunar_version": "thunar 4.20.9 (Xfce 4.20)",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "python": "3.14.11",
+    "loadavg_start": [
+      6.39,
+      5.65,
+      4.51
+    ],
+    "initial_active_workspace": "2",
+    "raw_json": "/home/clawside/bench/results-baseline-thunar-50k.json",
+    "markdown": "/home/clawside/bench/results-baseline-thunar-50k.md",
+    "conditions": {
+      "cold": "fresh process; every file under the case dir passed through os.posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); directory fadvise attempted; system libraries, previous app pages, inode/dentry caches and thumbnails (except bench-image thumbnails for images cold runs) are NOT dropped (no root).",
+      "warm": "fresh process launched immediately after the previous sample closed and its window disappeared, with warm page cache.",
+      "map": "wall time from just before fork/exec (Popen) until `hyprctl clients -j` reports mapped=true for the launched PID in the expected window class (and workspace 5 / 1896x1010 geometry).",
+      "settle": "after map: RSS must stay within max(256 kB, 0.5%) over a trailing 1.0 s window AND process CPU must be <= 30% of one core over a trailing 0.5 s window; minimum 1.0 s after map. Poll interval 50 ms.",
+      "idle": "5.0 s immediately after settle, window focused on workspace 5, cursor parked at the desktop gap; RSS from /proc/PID/status VmRSS, CPU from /proc/PID/stat utime+stime (main process only, children excluded).",
+      "tab_cycles": "fresh warm launch, settle as above; Vein: left click + at (393,81), left click active tab x at (511,82) when 2 tabs; Thunar: Ctrl+T / Ctrl+W via uinput virtual keyboard; state transitions detected from region screenshots (grim, cursor parked outside region). 10 cycles. uinput mouse/keyboard need no root (ACL on /dev/uinput).",
+      "measurement_note": "All launches on dedicated persistent workspace 5 on the 1920x1080 laptop display via SSH; window tiled at 1896x1010. Shared desktop background load (Firefox, Spotify, Hermes, etc.) was NOT quiesced; loadavg is recorded. One app instance at a time; only this harness's PIDs are terminated."
+    },
+    "background_processes_note": "Shared laptop desktop; unrelated Firefox/Spotify/Hermes/qs processes were running. See loadavg_start/finish and raw sample loadavg.",
+    "data_stats": {
+      "txt-100": {
+        "path": "/home/clawside/bench-data/txt-100",
+        "exists": true,
+        "count": 100,
+        "bytes": 1890,
+        "exts": {
+          ".txt": 100
+        }
+      },
+      "txt-1000": {
+        "path": "/home/clawside/bench-data/txt-1000",
+        "exists": true,
+        "count": 1000,
+        "bytes": 19890,
+        "exts": {
+          ".txt": 1000
+        }
+      },
+      "txt-10000": {
+        "path": "/home/clawside/bench-data/txt-10000",
+        "exists": true,
+        "count": 10000,
+        "bytes": 208890,
+        "exts": {
+          ".txt": 10000
+        }
+      },
+      "txt-50000": {
+        "path": "/home/clawside/bench-data/txt-50000",
+        "exists": true,
+        "count": 50000,
+        "bytes": 1088890,
+        "exts": {
+          ".txt": 50000
+        }
+      },
+      "images": {
+        "path": "/home/clawside/bench-data/images",
+        "exists": true,
+        "count": 800,
+        "bytes": 16498720,
+        "exts": {
+          ".jpg": 400,
+          ".png": 400
+        }
+      }
+    },
+    "loadavg_end": [
+      3.08,
+      4.85,
+      4.3
+    ]
+  },
+  "config": {
+    "vein_bin": "/home/clawside/bench-bin-before/vein-files",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "output": "/home/clawside/bench/results-baseline-thunar-50k.json",
+    "markdown": "/home/clawside/bench/results-baseline-thunar-50k.md",
+    "label": "baseline-thunar-50k",
+    "apps": [
+      "thunar"
+    ],
+    "cases": [
+      "txt-50000"
+    ],
+    "samples_small": 3,
+    "samples_large": 3,
+    "tab_cycles": 10,
+    "tab_case": "txt-1000",
+    "timeout": 45.0,
+    "skip_startup": false,
+    "skip_tabs": true,
+    "resume": false,
+    "hypr_sig": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603"
+  },
+  "data": {},
+  "startup": [
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 1,
+      "started_at": "2026-12-27T12:10:10-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        6.39,
+        5.65,
+        4.51
+      ],
+      "cache_eviction": {
+        "evict_s": 0.2136,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-cold-1.log",
+      "pid": 818751,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387811.2482512,
+      "map_s": 0.2848,
+      "map_ms": 284.8,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.1047,
+      "settle_after_map_s": 2.8199,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213156,
+      "rss_settle_mb": 208.16,
+      "hwm_settle_kb": 213156,
+      "settle_confirm_cpu_pct": 9.84,
+      "settle_confirm_rss_delta_1s_kb": 1036,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0003,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213136,
+      "rss_idle_end_kb": 213136,
+      "rss_idle_mb": 208.14,
+      "hwm_idle_end_kb": 213136,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.196,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:10:19-0400",
+      "loadavg_end": [
+        5.55,
+        5.5,
+        4.47
+      ]
+    },
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 1,
+      "started_at": "2026-12-27T12:10:19-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        5.55,
+        5.5,
+        4.47
+      ],
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-warm-1.log",
+      "pid": 819832,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387820.1350179,
+      "map_s": 0.3141,
+      "map_ms": 314.1,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.6335,
+      "settle_after_map_s": 3.3193,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213848,
+      "rss_settle_mb": 208.84,
+      "hwm_settle_kb": 213848,
+      "settle_confirm_cpu_pct": 25.72,
+      "settle_confirm_rss_delta_1s_kb": 908,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 1,
+      "idle_cpu_pct": 0.2,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213832,
+      "rss_idle_end_kb": 213832,
+      "rss_idle_mb": 208.82,
+      "hwm_idle_end_kb": 213832,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.124,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:10:29-0400",
+      "loadavg_end": [
+        4.85,
+        5.35,
+        4.44
+      ]
+    },
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 2,
+      "started_at": "2026-12-27T12:10:29-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        4.85,
+        5.35,
+        4.44
+      ],
+      "cache_eviction": {
+        "evict_s": 0.1005,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-cold-2.log",
+      "pid": 820882,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387829.5982213,
+      "map_s": 0.2468,
+      "map_ms": 246.8,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.4655,
+      "settle_after_map_s": 3.2187,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213400,
+      "rss_settle_mb": 208.4,
+      "hwm_settle_kb": 213400,
+      "settle_confirm_cpu_pct": 29.6,
+      "settle_confirm_rss_delta_1s_kb": 964,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213384,
+      "rss_idle_end_kb": 213384,
+      "rss_idle_mb": 208.38,
+      "hwm_idle_end_kb": 213384,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.197,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:10:38-0400",
+      "loadavg_end": [
+        4.18,
+        5.19,
+        4.39
+      ]
+    },
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 2,
+      "started_at": "2026-12-27T12:10:38-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        4.18,
+        5.19,
+        4.39
+      ],
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-warm-2.log",
+      "pid": 821914,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387838.8700633,
+      "map_s": 0.2462,
+      "map_ms": 246.2,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.4643,
+      "settle_after_map_s": 3.2181,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213556,
+      "rss_settle_mb": 208.55,
+      "hwm_settle_kb": 213556,
+      "settle_confirm_cpu_pct": 29.63,
+      "settle_confirm_rss_delta_1s_kb": 960,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0012,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213540,
+      "rss_idle_end_kb": 213540,
+      "rss_idle_mb": 208.54,
+      "hwm_idle_end_kb": 213540,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.193,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:10:47-0400",
+      "loadavg_end": [
+        3.77,
+        5.07,
+        4.36
+      ]
+    },
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "cold",
+      "sample": 3,
+      "started_at": "2026-12-27T12:10:47-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        3.77,
+        5.07,
+        4.36
+      ],
+      "cache_eviction": {
+        "evict_s": 0.1068,
+        "files_fadvised": 50000,
+        "fadvise_errors": 0,
+        "bench_thumbnails_removed": 0
+      },
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-cold-3.log",
+      "pid": 822904,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387848.2702181,
+      "map_s": 0.3252,
+      "map_ms": 325.2,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.1935,
+      "settle_after_map_s": 2.8682,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213652,
+      "rss_settle_mb": 208.64,
+      "hwm_settle_kb": 213652,
+      "settle_confirm_cpu_pct": 7.87,
+      "settle_confirm_rss_delta_1s_kb": 1028,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0009,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213652,
+      "rss_idle_end_kb": 213652,
+      "rss_idle_mb": 208.64,
+      "hwm_idle_end_kb": 213652,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.195,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:10:57-0400",
+      "loadavg_end": [
+        3.35,
+        4.93,
+        4.33
+      ]
+    },
+    {
+      "app": "thunar",
+      "case": "txt-50000",
+      "kind": "txt",
+      "mode": "warm",
+      "sample": 3,
+      "started_at": "2026-12-27T12:10:57-0400",
+      "folder": "/home/clawside/bench-data/txt-50000",
+      "loadavg_start": [
+        3.35,
+        4.93,
+        4.33
+      ],
+      "log": "/home/clawside/bench/logs/run-thunar-txt-50000-warm-3.log",
+      "pid": 823944,
+      "launch_cmd": [
+        "thunar",
+        "/home/clawside/bench-data/txt-50000"
+      ],
+      "t_launch_epoch": 1798387857.2729855,
+      "map_s": 0.242,
+      "map_ms": 242.0,
+      "window": {
+        "class": "thunar",
+        "title": "txt-50000 - Thunar",
+        "workspace": "5",
+        "at": [
+          12,
+          58
+        ],
+        "size": [
+          1896,
+          1010
+        ],
+        "xwayland": false
+      },
+      "settle_s": 3.3096,
+      "settle_after_map_s": 3.0677,
+      "rss_map_kb": null,
+      "rss_settle_kb": 213552,
+      "rss_settle_mb": 208.55,
+      "hwm_settle_kb": 213552,
+      "settle_confirm_cpu_pct": 25.66,
+      "settle_confirm_rss_delta_1s_kb": 1052,
+      "focus_pid_ok_before_idle": true,
+      "idle_window_s": 5.0002,
+      "idle_ticks": 0,
+      "idle_cpu_pct": 0.0,
+      "idle_cpu_bins_0p5s_pct": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rss_idle_start_kb": 213536,
+      "rss_idle_end_kb": 213536,
+      "rss_idle_mb": 208.53,
+      "hwm_idle_end_kb": 213536,
+      "focus_pid_ok_after_idle": true,
+      "active_workspace_after_idle": "5",
+      "close_method": "thunar -q",
+      "close_s": 0.113,
+      "returncode": 0,
+      "leftover_app_pids": [],
+      "status": "ok",
+      "error": null,
+      "finished_at": "2026-12-27T12:11:06-0400",
+      "loadavg_end": [
+        3.08,
+        4.85,
+        4.3
+      ]
+    }
+  ],
+  "tabs": [],
+  "invalid_attempts": [],
+  "summary": {
+    "startup": {
+      "thunar": {
+        "txt-50000": {
+          "cold": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.2848,
+              "min": 0.2468,
+              "max": 0.3252
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 3.1935,
+              "min": 3.1047,
+              "max": 3.4655
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 208.4,
+              "min": 208.16,
+              "max": 208.64
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.0
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 208.38,
+              "min": 208.14,
+              "max": 208.64
+            },
+            "focus_ok_all": true
+          },
+          "warm": {
+            "n_total": 3,
+            "n_ok": 3,
+            "statuses": {
+              "ok": 3
+            },
+            "map_s": {
+              "n": 3,
+              "median": 0.2462,
+              "min": 0.242,
+              "max": 0.3141
+            },
+            "settle_s": {
+              "n": 3,
+              "median": 3.4643,
+              "min": 3.3096,
+              "max": 3.6335
+            },
+            "rss_settle_mb": {
+              "n": 3,
+              "median": 208.55,
+              "min": 208.55,
+              "max": 208.84
+            },
+            "idle_cpu_pct": {
+              "n": 3,
+              "median": 0.0,
+              "min": 0.0,
+              "max": 0.2
+            },
+            "rss_idle_mb": {
+              "n": 3,
+              "median": 208.54,
+              "min": 208.53,
+              "max": 208.82
+            },
+            "focus_ok_all": true
+          }
+        }
+      }
+    },
+    "tabs": {}
+  }
+}

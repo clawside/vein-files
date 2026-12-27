@@ -1,0 +1,549 @@
+{
+  "meta": {
+    "schema": "vein-bench-v1",
+    "harness_version": "1.0",
+    "label": "baseline-tabs",
+    "started_at": "2026-12-27T11:52:55-0400",
+    "finished_at": "2026-12-27T11:53:44-0400",
+    "hostname": "fedora",
+    "kernel": "7.3.11-200.fc44.x86_64",
+    "os": "Linux-7.3.11-200.fc44.x86_64-x86_64-with-glibc2.43",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700H",
+    "meminfo": "MemTotal:       16052396 kB",
+    "hyprland_version": "Hyprland 0.57.2 built from branch v0.57.2 at commit 11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947 clean (VERSION: bump to 0.57.2).",
+    "wayland_display": "wayland-1",
+    "runtime_dir": "/run/user/1000",
+    "hyprland_signature": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603",
+    "monitor": {
+      "width": 1920,
+      "height": 1080,
+      "scale": 1
+    },
+    "workspace": "5",
+    "vein_binary": "/home/clawside/bench-bin-before/vein-files",
+    "vein_sha256": "f7dd84adf9012adccc7a531e0bfdb431ac08f160b0ba0466a79fef05cb34de1b",
+    "thunar_version": "thunar 4.20.9 (Xfce 4.20)",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "python": "3.14.11",
+    "loadavg_start": [
+      2.65,
+      2.5,
+      2.83
+    ],
+    "initial_active_workspace": "1",
+    "raw_json": "/home/clawside/bench/results-baseline-tabs.json",
+    "markdown": "/home/clawside/bench/results-baseline-tabs.md",
+    "conditions": {
+      "cold": "fresh process; every file under the case dir passed through os.posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED); directory fadvise attempted; system libraries, previous app pages, inode/dentry caches and thumbnails (except bench-image thumbnails for images cold runs) are NOT dropped (no root).",
+      "warm": "fresh process launched immediately after the previous sample closed and its window disappeared, with warm page cache.",
+      "map": "wall time from just before fork/exec (Popen) until `hyprctl clients -j` reports mapped=true for the launched PID in the expected window class (and workspace 5 / 1896x1010 geometry).",
+      "settle": "after map: RSS must stay within max(256 kB, 0.5%) over a trailing 1.0 s window AND process CPU must be <= 30% of one core over a trailing 0.5 s window; minimum 1.0 s after map. Poll interval 50 ms.",
+      "idle": "5.0 s immediately after settle, window focused on workspace 5, cursor parked at the desktop gap; RSS from /proc/PID/status VmRSS, CPU from /proc/PID/stat utime+stime (main process only, children excluded).",
+      "tab_cycles": "fresh warm launch, settle as above; Vein: left click + at (393,81), left click active tab x at (511,82) when 2 tabs; Thunar: Ctrl+T / Ctrl+W via uinput virtual keyboard; state transitions detected from region screenshots (grim, cursor parked outside region). 10 cycles. uinput mouse/keyboard need no root (ACL on /dev/uinput).",
+      "measurement_note": "All launches on dedicated persistent workspace 5 on the 1920x1080 laptop display via SSH; window tiled at 1896x1010. Shared desktop background load (Firefox, Spotify, Hermes, etc.) was NOT quiesced; loadavg is recorded. One app instance at a time; only this harness's PIDs are terminated."
+    },
+    "background_processes_note": "Shared laptop desktop; unrelated Firefox/Spotify/Hermes/qs processes were running. See loadavg_start/finish and raw sample loadavg.",
+    "data_stats": {
+      "txt-100": {
+        "path": "/home/clawside/bench-data/txt-100",
+        "exists": true,
+        "count": 100,
+        "bytes": 1890,
+        "exts": {
+          ".txt": 100
+        }
+      },
+      "txt-1000": {
+        "path": "/home/clawside/bench-data/txt-1000",
+        "exists": true,
+        "count": 1000,
+        "bytes": 19890,
+        "exts": {
+          ".txt": 1000
+        }
+      },
+      "txt-10000": {
+        "path": "/home/clawside/bench-data/txt-10000",
+        "exists": true,
+        "count": 10000,
+        "bytes": 208890,
+        "exts": {
+          ".txt": 10000
+        }
+      },
+      "txt-50000": {
+        "path": "/home/clawside/bench-data/txt-50000",
+        "exists": true,
+        "count": 50000,
+        "bytes": 1088890,
+        "exts": {
+          ".txt": 50000
+        }
+      },
+      "images": {
+        "path": "/home/clawside/bench-data/images",
+        "exists": true,
+        "count": 800,
+        "bytes": 16498720,
+        "exts": {
+          ".jpg": 400,
+          ".png": 400
+        }
+      }
+    },
+    "loadavg_end": [
+      1.86,
+      2.31,
+      2.75
+    ]
+  },
+  "config": {
+    "vein_bin": "/home/clawside/bench-bin-before/vein-files",
+    "data_root": "/home/clawside/bench-data",
+    "bench_dir": "/home/clawside/bench",
+    "log_dir": "/home/clawside/bench/logs",
+    "output": "/home/clawside/bench/results-baseline-tabs.json",
+    "markdown": "/home/clawside/bench/results-baseline-tabs.md",
+    "label": "baseline-tabs",
+    "apps": [
+      "vein",
+      "thunar"
+    ],
+    "cases": [
+      "txt-100",
+      "txt-1000",
+      "txt-10000",
+      "txt-50000",
+      "images"
+    ],
+    "samples_small": 5,
+    "samples_large": 3,
+    "tab_cycles": 10,
+    "tab_case": "txt-1000",
+    "timeout": 45.0,
+    "skip_startup": true,
+    "skip_tabs": false,
+    "resume": false,
+    "hypr_sig": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947_1798344883_357071603"
+  },
+  "data": {},
+  "startup": [],
+  "tabs": [
+    {
+      "app": "vein",
+      "case": "txt-1000",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "started_at": "2026-12-27T11:52:55-0400",
+      "cycles": [
+        {
+          "cycle": 1,
+          "open_change_ms": 176.0,
+          "open_settle_ms": 674.5,
+          "open_settled": true,
+          "open_diff": 8.046,
+          "close_change_ms": 189.1,
+          "close_settle_ms": 673.0,
+          "close_settled": true,
+          "close_diff": 1.51,
+          "rss_open_kb": 170872,
+          "rss_close_kb": 170872,
+          "status": "ok"
+        },
+        {
+          "cycle": 2,
+          "open_change_ms": 143.7,
+          "open_settle_ms": 639.4,
+          "open_settled": true,
+          "open_diff": 8.704,
+          "close_change_ms": 186.9,
+          "close_settle_ms": 672.5,
+          "close_settled": true,
+          "close_diff": 1.907,
+          "rss_open_kb": 170936,
+          "rss_close_kb": 170936,
+          "status": "ok"
+        },
+        {
+          "cycle": 3,
+          "open_change_ms": 152.2,
+          "open_settle_ms": 661.7,
+          "open_settled": true,
+          "open_diff": 7.921,
+          "close_change_ms": 197.0,
+          "close_settle_ms": 681.8,
+          "close_settled": true,
+          "close_diff": 1.508,
+          "rss_open_kb": 170992,
+          "rss_close_kb": 170992,
+          "status": "ok"
+        },
+        {
+          "cycle": 4,
+          "open_change_ms": 145.1,
+          "open_settle_ms": 646.4,
+          "open_settled": true,
+          "open_diff": 8.215,
+          "close_change_ms": 180.1,
+          "close_settle_ms": 665.5,
+          "close_settled": true,
+          "close_diff": 1.431,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 5,
+          "open_change_ms": 153.4,
+          "open_settle_ms": 665.6,
+          "open_settled": true,
+          "open_diff": 8.474,
+          "close_change_ms": 194.3,
+          "close_settle_ms": 679.3,
+          "close_settled": true,
+          "close_diff": 1.508,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 6,
+          "open_change_ms": 144.1,
+          "open_settle_ms": 641.1,
+          "open_settled": true,
+          "open_diff": 8.512,
+          "close_change_ms": 190.0,
+          "close_settle_ms": 675.3,
+          "close_settled": true,
+          "close_diff": 1.906,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 7,
+          "open_change_ms": 139.2,
+          "open_settle_ms": 675.6,
+          "open_settled": true,
+          "open_diff": 8.23,
+          "close_change_ms": 189.1,
+          "close_settle_ms": 674.6,
+          "close_settled": true,
+          "close_diff": 1.509,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 8,
+          "open_change_ms": 134.9,
+          "open_settle_ms": 631.9,
+          "open_settled": true,
+          "open_diff": 8.427,
+          "close_change_ms": 197.5,
+          "close_settle_ms": 684.5,
+          "close_settled": true,
+          "close_diff": 1.426,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 9,
+          "open_change_ms": 142.1,
+          "open_settle_ms": 640.5,
+          "open_settled": true,
+          "open_diff": 8.476,
+          "close_change_ms": 190.9,
+          "close_settle_ms": 676.4,
+          "close_settled": true,
+          "close_diff": 1.509,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        },
+        {
+          "cycle": 10,
+          "open_change_ms": 144.7,
+          "open_settle_ms": 641.7,
+          "open_settled": true,
+          "open_diff": 8.411,
+          "close_change_ms": 181.3,
+          "close_settle_ms": 665.3,
+          "close_settled": true,
+          "close_diff": 1.751,
+          "rss_open_kb": 171048,
+          "rss_close_kb": 171048,
+          "status": "ok"
+        }
+      ],
+      "status": "ok",
+      "notes": [],
+      "pid": 792170,
+      "log": "/home/clawside/bench/logs/tabs-vein-txt-1000.log",
+      "region": "220,62 460x40",
+      "map_s": 4.5163,
+      "settle_s": 6.4937,
+      "rss_start_kb": 170808,
+      "rss_end_kb": 171048,
+      "finished_at": "2026-12-27T11:53:22-0400",
+      "total_wall_s": 26.728,
+      "loadavg_end": [
+        2.03,
+        2.37,
+        2.78
+      ],
+      "close": {
+        "close_method": "SIGTERM",
+        "close_s": 0.129,
+        "returncode": -15,
+        "leftover_app_pids": []
+      }
+    },
+    {
+      "app": "thunar",
+      "case": "txt-1000",
+      "folder": "/home/clawside/bench-data/txt-1000",
+      "started_at": "2026-12-27T11:53:22-0400",
+      "cycles": [
+        {
+          "cycle": 1,
+          "open_change_ms": 148.4,
+          "open_settle_ms": 616.6,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 163.5,
+          "close_settle_ms": 654.1,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57376,
+          "rss_close_kb": 57376,
+          "status": "ok"
+        },
+        {
+          "cycle": 2,
+          "open_change_ms": 146.9,
+          "open_settle_ms": 655.6,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 162.6,
+          "close_settle_ms": 651.1,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57376,
+          "rss_close_kb": 57376,
+          "status": "ok"
+        },
+        {
+          "cycle": 3,
+          "open_change_ms": 151.0,
+          "open_settle_ms": 654.7,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 158.5,
+          "close_settle_ms": 648.5,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57380,
+          "rss_close_kb": 57380,
+          "status": "ok"
+        },
+        {
+          "cycle": 4,
+          "open_change_ms": 151.6,
+          "open_settle_ms": 682.2,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 164.1,
+          "close_settle_ms": 653.0,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57392,
+          "rss_close_kb": 57396,
+          "status": "ok"
+        },
+        {
+          "cycle": 5,
+          "open_change_ms": 155.3,
+          "open_settle_ms": 661.5,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 163.3,
+          "close_settle_ms": 653.8,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57404,
+          "rss_close_kb": 57404,
+          "status": "ok"
+        },
+        {
+          "cycle": 6,
+          "open_change_ms": 154.5,
+          "open_settle_ms": 656.2,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 139.9,
+          "close_settle_ms": 630.1,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57404,
+          "rss_close_kb": 57408,
+          "status": "ok"
+        },
+        {
+          "cycle": 7,
+          "open_change_ms": 151.1,
+          "open_settle_ms": 671.4,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 157.9,
+          "close_settle_ms": 648.4,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57420,
+          "rss_close_kb": 57420,
+          "status": "ok"
+        },
+        {
+          "cycle": 8,
+          "open_change_ms": 151.4,
+          "open_settle_ms": 662.9,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 155.9,
+          "close_settle_ms": 645.3,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57432,
+          "rss_close_kb": 57436,
+          "status": "ok"
+        },
+        {
+          "cycle": 9,
+          "open_change_ms": 156.4,
+          "open_settle_ms": 660.3,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 161.9,
+          "close_settle_ms": 652.0,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57444,
+          "rss_close_kb": 57448,
+          "status": "ok"
+        },
+        {
+          "cycle": 10,
+          "open_change_ms": 141.4,
+          "open_settle_ms": 647.2,
+          "open_settled": true,
+          "open_diff": 58.84,
+          "close_change_ms": 160.8,
+          "close_settle_ms": 651.0,
+          "close_settled": true,
+          "close_diff": 0.0,
+          "rss_open_kb": 57184,
+          "rss_close_kb": 57188,
+          "status": "ok"
+        }
+      ],
+      "status": "ok",
+      "notes": [],
+      "pid": 792793,
+      "log": "/home/clawside/bench/logs/tabs-thunar-txt-1000.log",
+      "region": "180,128 1720x48",
+      "map_s": 0.2723,
+      "settle_s": 1.3384,
+      "rss_start_kb": 56984,
+      "rss_end_kb": 57188,
+      "finished_at": "2026-12-27T11:53:44-0400",
+      "total_wall_s": 21.319,
+      "loadavg_end": [
+        1.86,
+        2.31,
+        2.75
+      ],
+      "close": {
+        "close_method": "thunar -q",
+        "close_s": 0.136,
+        "returncode": 0,
+        "leftover_app_pids": []
+      }
+    }
+  ],
+  "invalid_attempts": [],
+  "summary": {
+    "startup": {},
+    "tabs": {
+      "vein": {
+        "case": "txt-1000",
+        "status": "ok",
+        "cycles_total": 10,
+        "cycles_ok": 10,
+        "open_change_ms": {
+          "n": 10,
+          "median": 144.4,
+          "min": 134.9,
+          "max": 176.0
+        },
+        "open_settle_ms": {
+          "n": 10,
+          "median": 644.0,
+          "min": 631.9,
+          "max": 675.6
+        },
+        "close_change_ms": {
+          "n": 10,
+          "median": 189.6,
+          "min": 180.1,
+          "max": 197.5
+        },
+        "close_settle_ms": {
+          "n": 10,
+          "median": 675.0,
+          "min": 665.3,
+          "max": 684.5
+        },
+        "rss_start_mb": 166.8,
+        "rss_end_mb": 167.04,
+        "total_wall_s": 26.728,
+        "notes": []
+      },
+      "thunar": {
+        "case": "txt-1000",
+        "status": "ok",
+        "cycles_total": 10,
+        "cycles_ok": 10,
+        "open_change_ms": {
+          "n": 10,
+          "median": 151.2,
+          "min": 141.4,
+          "max": 156.4
+        },
+        "open_settle_ms": {
+          "n": 10,
+          "median": 658.2,
+          "min": 616.6,
+          "max": 682.2
+        },
+        "close_change_ms": {
+          "n": 10,
+          "median": 161.4,
+          "min": 139.9,
+          "max": 164.1
+        },
+        "close_settle_ms": {
+          "n": 10,
+          "median": 651.0,
+          "min": 630.1,
+          "max": 654.1
+        },
+        "rss_start_mb": 55.65,
+        "rss_end_mb": 55.85,
+        "total_wall_s": 21.319,
+        "notes": []
+      }
+    }
+  }
+}
