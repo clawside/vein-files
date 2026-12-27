@@ -1346,6 +1346,319 @@ class Actions(TestCase):
         self.assertFalse((base / "cancelada").exists())
 
 
+    def test_copy_and_move_folder_onto_same_name_ancestor_overwrite_rejected(self):
+        base = self._fresh("ancestor-guard")
+        outer = base / "outer"
+        source = outer / "outer"
+        source.mkdir(parents=True)
+        (source / "inside.txt").write_text("dato importante", encoding="utf-8")
+        (outer / "unrelated.txt").write_text("ajeno", encoding="utf-8")
+        sibling = outer / "other.txt"
+        sibling.write_text("otro", encoding="utf-8")
+        out = io.StringIO()
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(source)], str(base), conflict="overwrite", out=out)
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(source)], str(base), conflict="overwrite", out=out)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(source), str(sibling)], str(base), conflict="overwrite", out=out)
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(source), str(sibling)], str(base), conflict="overwrite", out=out)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual((source / "inside.txt").read_text(encoding="utf-8"), "dato importante")
+        self.assertEqual((outer / "unrelated.txt").read_text(encoding="utf-8"), "ajeno")
+        self.assertEqual(sibling.read_text(encoding="utf-8"), "otro")
+        self.assertFalse([p.name for p in base.iterdir() if p.name.startswith(".vein-")])
+        self.assertFalse([p.name for p in outer.iterdir() if p.name.startswith(".vein-")])
+        code, stdout, stderr = self._cli("copy", "--conflict=overwrite", str(source), str(base))
+        self.assertEqual(code, 1)
+        self.assertNotIn("COPIED", stdout)
+        self.assertIn("ERROR", stderr)
+        self.assertEqual((outer / "unrelated.txt").read_text(encoding="utf-8"), "ajeno")
+        self.assertEqual((source / "inside.txt").read_text(encoding="utf-8"), "dato importante")
+        # Same alias through a symlinked parent is also refused.
+        link = base / "enlace_dir"
+        link.symlink_to(outer, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(link / "outer")], str(outer), conflict="overwrite", out=out)
+        self.assertEqual((outer / "unrelated.txt").read_text(encoding="utf-8"), "ajeno")
+
+    def test_copy_overwrite_rejects_target_symlink_to_ancestor(self):
+        base = self._fresh("symlink-ancestor")
+        box = base / "box"
+        source = box / "box"
+        source.mkdir(parents=True)
+        (source / "keep.txt").write_text("conservar", encoding="utf-8")
+        (box / "unrelated.txt").write_text("ajeno", encoding="utf-8")
+        other = base / "other"
+        other.mkdir()
+        alias = other / "box"
+        alias.symlink_to(box, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(source)], str(other), conflict="overwrite", out=io.StringIO())
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(source)], str(other), conflict="overwrite", out=io.StringIO())
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual((box / "unrelated.txt").read_text(encoding="utf-8"), "ajeno")
+        self.assertEqual((source / "keep.txt").read_text(encoding="utf-8"), "conservar")
+
+    def test_cross_fs_move_keeps_source_when_changed_after_copy_same_size(self):
+        base = self._fresh("move-race-after")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        f = src / "data.bin"
+        original = b"AAAA" * 64
+        changed = b"BBBB" * 64
+        f.write_bytes(original)
+        os.utime(f, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+        before = f.stat()
+        out = io.StringIO()
+        orig_verify = ui._verify_node
+        calls = {"n": 0}
+
+        def racing(*args, **kwargs):
+            result = orig_verify(*args, **kwargs)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # Same size and same mtime as before, but different content:
+                # only a content/identity check can detect this replacement.
+                f.write_bytes(changed)
+                os.utime(f, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return result
+
+        with patch.object(ui, "_same_device", return_value=False), \
+                patch.object(ui, "_verify_node", side_effect=racing):
+            with self.assertRaises(ValueError):
+                ui.move_paths([str(src)], str(dst), out=out)
+        self.assertTrue(f.exists(), "the changed source must be preserved")
+        self.assertEqual(f.read_bytes(), changed)
+        self.assertEqual(len(f.read_bytes()), len(original))
+        self.assertNotIn("MOVED", out.getvalue())
+        self.assertEqual((dst / "src" / "data.bin").read_bytes(), original)
+        self.assertFalse([p.name for p in dst.iterdir() if p.name.startswith(".vein-")])
+        self.assertFalse([p.name for p in src.iterdir() if p.name.startswith(".vein-")])
+
+    def test_cross_fs_move_aborts_if_source_changes_during_copy(self):
+        base = self._fresh("move-race-during")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        f = src / "data.bin"
+        f.write_bytes(b"1111" * 32)
+        out = io.StringIO()
+        orig_copy = ui._copy_node
+
+        def racing_copy(*args, **kwargs):
+            orig_copy(*args, **kwargs)
+            if args[1] == "data.bin":
+                st = f.stat()
+                f.write_bytes(b"2222" * 32)
+                os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        with patch.object(ui, "_same_device", return_value=False), \
+                patch.object(ui, "_copy_node", side_effect=racing_copy):
+            with self.assertRaises(ValueError):
+                ui.move_paths([str(src)], str(dst), out=out)
+        self.assertTrue(f.exists())
+        self.assertEqual(f.read_bytes(), b"2222" * 32)
+        self.assertFalse((dst / "src").exists())
+        self.assertNotIn("MOVED", out.getvalue())
+        self.assertFalse([p.name for p in dst.iterdir() if p.name.startswith(".vein-")])
+
+    def test_recursive_delete_and_copy_refuse_mountpoints(self):
+        base = self._fresh("mount-guard")
+        tree = base / "tree"
+        mnt = tree / "mnt"
+        mnt.mkdir(parents=True)
+        (mnt / "important.txt").write_text("no tocar", encoding="utf-8")
+        fake = [(str(mnt), "ext4", "fake-source")]
+        with patch.object(ui, "_read_mountinfo", return_value=fake):
+            dst = base / "dst"
+            dst.mkdir()
+            with self.assertRaises(ValueError):
+                ui.copy_paths([str(tree)], str(dst), out=io.StringIO())
+            with self.assertRaises(ValueError):
+                ui.move_paths([str(tree)], str(dst), out=io.StringIO())
+            pfd = os.open(str(tree), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                with self.assertRaises(ValueError):
+                    ui._remove_entry_at(pfd, "mnt")
+            finally:
+                os.close(pfd)
+            with self.assertRaises(ValueError):
+                ui._delete_path(str(tree))
+        self.assertEqual((mnt / "important.txt").read_text(encoding="utf-8"), "no tocar")
+        self.assertFalse((dst / "tree").exists())
+
+    def test_overwrite_target_with_mountpoint_is_refused_before_changes(self):
+        base = self._fresh("mount-target")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        s = src / "box"
+        s.mkdir()
+        (s / "new.txt").write_text("nuevo", encoding="utf-8")
+        target = dst / "box"
+        mnt = target / "mnt"
+        mnt.mkdir(parents=True)
+        (mnt / "old.txt").write_text("viejo", encoding="utf-8")
+        fake = [(str(mnt), "ext4", "fake-source")]
+        with patch.object(ui, "_read_mountinfo", return_value=fake):
+            with self.assertRaises(ValueError):
+                ui.copy_paths([str(s)], str(dst), conflict="overwrite", out=io.StringIO())
+            with self.assertRaises(ValueError):
+                ui.move_paths([str(s)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertEqual((mnt / "old.txt").read_text(encoding="utf-8"), "viejo")
+        self.assertEqual((s / "new.txt").read_text(encoding="utf-8"), "nuevo")
+        self.assertFalse((target / "new.txt").exists())
+
+    def test_copy_preserves_owner_directories_and_fsyncs_before_success(self):
+        base = self._fresh("metadata-durable")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        sub = src / "sub"
+        sub.mkdir()
+        f = sub / "file.txt"
+        f.write_text("contenido", encoding="utf-8")
+        os.chmod(sub, 0o750)
+        os.chmod(f, 0o640)
+        os.utime(f, ns=(1_650_000_000_123_456_789, 1_650_000_000_987_654_321))
+        os.utime(sub, ns=(1_650_000_000_111_222_333, 1_650_000_000_444_555_666))
+        out = io.StringIO()
+        fsyncs = []
+        real_fsync = os.fsync
+
+        def counting_fsync(fd):
+            fsyncs.append(fd)
+            return real_fsync(fd)
+
+        with patch.object(ui.os, "fsync", side_effect=counting_fsync):
+            ui.copy_paths([str(src)], str(dst), out=out)
+        copied = dst / "src"
+        self.assertGreaterEqual(len(fsyncs), 3)
+        self.assertEqual((copied / "sub" / "file.txt").stat().st_mtime_ns, 1_650_000_000_987_654_321)
+        self.assertEqual((copied / "sub").stat().st_mtime_ns, 1_650_000_000_444_555_666)
+        self.assertEqual(stat.S_IMODE((copied / "sub").stat().st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE((copied / "sub" / "file.txt").stat().st_mode), 0o640)
+        self.assertEqual((copied / "sub" / "file.txt").stat().st_uid, f.stat().st_uid)
+        self.assertEqual((copied / "sub" / "file.txt").stat().st_gid, f.stat().st_gid)
+        self.assertIn("COPIED " + str(copied), out.getvalue().splitlines())
+
+    def test_failed_fsync_never_reports_success_and_cleans_temp(self):
+        base = self._fresh("fsync-failure")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        (src / "a.txt").write_text("dato", encoding="utf-8")
+        out = io.StringIO()
+        with patch.object(ui, "_fsync_file", side_effect=ValueError("fallo de disco")):
+            with self.assertRaises(ValueError):
+                ui.copy_paths([str(src / "a.txt")], str(dst), out=out)
+        self.assertNotIn("COPIED", out.getvalue())
+        self.assertEqual([p.name for p in dst.iterdir()], [])
+        self.assertTrue((src / "a.txt").exists())
+
+    def test_stale_temp_recovery_only_removes_dead_own_temps(self):
+        base = self._fresh("stale-temps")
+        dst = base / "dst"
+        dst.mkdir()
+        stale = dst / ".vein-copy-999999-deadbeef"
+        stale.write_text("parcial", encoding="utf-8")
+        live = dst / (".vein-copy-%d-live" % os.getpid())
+        live.write_text("activo", encoding="utf-8")
+        backup = dst / ".vein-backup-999999-deadbeef"
+        backup.mkdir()
+        (backup / "old.txt").write_text("anterior", encoding="utf-8")
+        src = base / "src.txt"
+        src.write_text("nuevo", encoding="utf-8")
+        ui.copy_paths([str(src)], str(dst), out=io.StringIO())
+        self.assertFalse(stale.exists())
+        self.assertTrue(live.exists())
+        self.assertTrue((backup / "old.txt").exists(), "backups must be kept for recovery")
+        self.assertTrue((dst / "src.txt").exists())
+        live.unlink()
+
+
+
+    def test_copy_preserves_user_xattrs_when_supported(self):
+        if not (hasattr(os, "setxattr") and hasattr(os, "getxattr")):
+            self.skipTest("xattrs not supported")
+        base = self._fresh("xattr-copy")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        f = src / "f.txt"
+        f.write_text("x", encoding="utf-8")
+        try:
+            os.setxattr(f, "user.vein_test", b"valor-xattr")
+        except OSError:
+            self.skipTest("user xattrs not supported on this filesystem")
+        ui.copy_paths([str(f)], str(dst), out=io.StringIO())
+        copied = dst / "f.txt"
+        self.assertEqual(os.getxattr(copied, "user.vein_test"), b"valor-xattr")
+        d = src / "d"
+        d.mkdir()
+        try:
+            os.setxattr(d, "user.vein_dir", b"dir-xattr")
+        except OSError:
+            return
+        ui.copy_paths([str(d)], str(dst), out=io.StringIO())
+        self.assertEqual(os.getxattr(dst / "d", "user.vein_dir"), b"dir-xattr")
+
+    def test_recursive_delete_error_is_not_swallowed(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can read mode-000 directories")
+        base = self._fresh("delete-error")
+        parent = base / "parent"
+        locked = parent / "locked"
+        locked.mkdir(parents=True)
+        (locked / "child.txt").write_text("no borrar", encoding="utf-8")
+        os.chmod(locked, 0o000)
+        pfd = os.open(str(parent), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with self.assertRaises(ValueError):
+                ui._remove_entry_at(pfd, "locked")
+        finally:
+            os.close(pfd)
+            os.chmod(locked, 0o700)
+        self.assertTrue((locked / "child.txt").exists())
+
+
+    def test_multi_source_partial_failure_never_reports_success(self):
+        base = self._fresh("partial-failure")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        a = src / "a.txt"
+        b = src / "b.txt"
+        a.write_text("a", encoding="utf-8")
+        b.write_text("b", encoding="utf-8")
+        real = ui._fsync_file
+        calls = {"n": 0}
+
+        def failing_fsync(fd):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                raise ValueError("fallo al sincronizar")
+            return real(fd)
+
+        out = io.StringIO()
+        with patch.object(ui, "_fsync_file", side_effect=failing_fsync):
+            with self.assertRaises(ValueError):
+                ui.copy_paths([str(a), str(b)], str(dst), out=out)
+        self.assertNotIn("COPIED", out.getvalue())
+        self.assertFalse((dst / "b.txt").exists())
+
+
 
 if __name__ == "__main__":
     main()

@@ -3,6 +3,7 @@ import ctypes
 import datetime
 import errno
 import grp
+import hashlib
 import ipaddress
 import json
 import os
@@ -1025,8 +1026,8 @@ def extract_archive(path):
             _audit_extracted_tree(dest, MAX_ARCHIVE_FILES, MAX_ARCHIVE_BYTES)
         except Exception:
             try:
-                shutil.rmtree(dest)
-            except OSError:
+                _delete_path(dest)
+            except Exception:
                 pass
             raise
     finally:
@@ -1126,6 +1127,11 @@ def rename(path, name):
         return
     # RENAME_NOREPLACE impide sustituir incluso un enlace simbólico roto.
     _renameat2(path, target)
+    pfd = os.open(os.path.dirname(os.path.abspath(target)), _DIR_FLAGS)
+    try:
+        _fsync_dir(pfd)
+    finally:
+        os.close(pfd)
 
 
 def _home_trash_root():
@@ -1368,12 +1374,19 @@ def trash_original(path):
 
 
 def _delete_path(path):
-    st = os.lstat(path)
-    if stat.S_ISDIR(st.st_mode):
-        # shutil.rmtree uses fd-based deletion on Linux and refuses symlinks.
-        shutil.rmtree(path)
-    else:
-        os.unlink(path)
+    """Delete a path without following symlinks or crossing mount points."""
+    norm = os.path.normpath(path)
+    if _is_root_path(norm) or _is_mountpoint_path(norm):
+        raise ValueError(t("No se elimina la raíz ni un punto de montaje.",
+                           "Refusing to delete the root or a mount point."))
+    parent = os.path.dirname(norm)
+    name = os.path.basename(norm)
+    pfd = os.open(parent, _DIR_FLAGS)
+    try:
+        _remove_entry_at(pfd, name)
+        _fsync_dir(pfd)
+    finally:
+        os.close(pfd)
 
 
 def _open_restore_parent(dest, topdir):
@@ -1413,49 +1426,58 @@ def _unlink_trash_info(info_dir, name):
 
 def _copy_tree_to(dir_fd, name, src_path, topdir):
     """Copy src_path to a NEW entry `name` under dir_fd without following links."""
-    st = os.lstat(src_path)
-    mode = stat.S_IMODE(st.st_mode) & 0o777
-    if stat.S_ISREG(st.st_mode):
-        out_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600, dir_fd=dir_fd)
-        try:
-            in_fd = os.open(src_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
-            try:
-                while True:
-                    chunk = os.read(in_fd, 1024 * 1024)
-                    if not chunk:
-                        break
-                    os.write(out_fd, chunk)
-            finally:
-                os.close(in_fd)
-            os.fchmod(out_fd, mode or 0o644)
-        finally:
-            os.close(out_fd)
-    elif stat.S_ISLNK(st.st_mode):
-        target = os.readlink(src_path)
-        os.symlink(target, name, dir_fd=dir_fd)
-    elif stat.S_ISDIR(st.st_mode):
-        os.mkdir(name, 0o700, dir_fd=dir_fd)
-        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
-        try:
-            with os.scandir(src_path) as entries:
-                for entry in entries:
-                    _copy_tree_to(child_fd, entry.name, entry.path, topdir)
-        finally:
-            os.close(child_fd)
-        os.chmod(name, mode or 0o755, dir_fd=dir_fd)
-    else:
-        raise ValueError(t("La Papelera contiene un tipo de archivo no soportado.",
-                           "The Trash contains an unsupported file type."))
+    _check_cancel()
+    norm = os.path.normpath(src_path)
+    parent = os.path.dirname(norm)
+    base = os.path.basename(norm)
+    pfd = os.open(parent, _DIR_FLAGS)
+    try:
+        st = os.stat(base, dir_fd=pfd, follow_symlinks=False)
+        kind = _kind_char(st.st_mode)
+        if kind not in ("f", "d", "l"):
+            raise ValueError(t("La Papelera contiene un tipo de archivo no soportado.",
+                               "The Trash contains an unsupported file type."))
+        manifest = {}
+        _copy_node(pfd, base, dir_fd, name, _NullProgress(), manifest, "", st.st_dev)
+        _verify_node(pfd, base, dir_fd, name, manifest)
+    finally:
+        os.close(pfd)
+
+
+def _mountpoint_paths():
+    return {os.path.normpath(mountpoint) for mountpoint, _fstype, _source in _read_mountinfo()}
+
+
+def _is_mountpoint_path(path):
+    norm = os.path.normpath(path)
+    real = os.path.realpath(norm)
+    mnts = _mountpoint_paths()
+    return norm in mnts or real in mnts
+
+
+def _is_mountpoint_fd(fd):
+    try:
+        target = os.readlink("/proc/self/fd/%d" % fd)
+    except OSError:
+        return False
+    # For deleted entries the kernel appends " (deleted)".
+    if target.endswith(" (deleted)"):
+        target = target[: -len(" (deleted)")]
+    return _is_mountpoint_path(target)
 
 
 def _remove_entry_at(parent_fd, name):
     st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
     if stat.S_ISDIR(st.st_mode):
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-        except OSError:
-            return
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), dir_fd=parent_fd)
+        except OSError as exc:
+            raise ValueError(t("No se pudo abrir la carpeta para eliminarla: %s", "Could not open the folder for deletion: %s") % name) from exc
         try:
+            parent_st = os.fstat(parent_fd)
+            if st.st_dev != parent_st.st_dev or _is_mountpoint_fd(fd):
+                raise ValueError(t("No se elimina un punto de montaje ni se atraviesa a otro sistema de archivos.",
+                                   "Refusing to delete a mount point or cross into another filesystem."))
             for child in os.listdir(fd):
                 _remove_entry_at(fd, child)
             os.rmdir(name, dir_fd=parent_fd)
@@ -1484,6 +1506,8 @@ def _restore_one(path):
         try:
             try:
                 _renameat2(name, dest_name, src_fd, dest_fd)
+                _fsync_dir(src_fd)
+                _fsync_dir(dest_fd)
             except OSError as exc:
                 if exc.errno == errno.EEXIST:
                     raise ValueError(t("Ya existe un elemento en %s", "An item already exists at %s") % dest) from exc
@@ -1491,17 +1515,21 @@ def _restore_one(path):
                     raise
                 # Cross-device restore: copy to a private temp entry in the
                 # destination parent, then atomically link it without replace.
-                tmp = ".vein-restore-" + secrets.token_hex(8)
+                tmp = _temp_name("restore")
+                while _lexists_at(dest_fd, tmp):
+                    tmp = _temp_name("restore")
                 try:
                     _copy_tree_to(dest_fd, tmp, os.path.join(files, name), topdir)
                     _renameat2(tmp, dest_name, dest_fd, dest_fd)
+                    _fsync_dir(dest_fd)
                 except Exception:
                     try:
                         _remove_entry_at(dest_fd, tmp)
-                    except OSError:
+                    except Exception:
                         pass
                     raise
                 _remove_entry_at(src_fd, name)
+                _fsync_dir(src_fd)
         finally:
             os.close(dest_fd)
     finally:
@@ -1534,6 +1562,7 @@ def delete_item(path):
                            "The Trash changed during the operation.")) from exc
     try:
         _remove_entry_at(files_fd, name)
+        _fsync_dir(files_fd)
     finally:
         os.close(files_fd)
     _unlink_trash_info(info_dir, name)
@@ -1572,6 +1601,7 @@ def empty_trash(path):
             except FileNotFoundError:
                 pass
             _unlink_trash_info(info_dir, entry)
+        _fsync_dir(files_fd)
     finally:
         os.close(files_fd)
     notify(t("Papelera vaciada", "Trash emptied"))
@@ -1642,6 +1672,10 @@ class ConflictError(Exception):
 
 class CancelledError(Exception):
     """The operation was cancelled through VEIN_CANCEL_FILE."""
+
+
+class SourceChangedError(ValueError):
+    """Raised when the source changed or cannot be verified safely."""
 
 
 class _CrossDevice(Exception):
@@ -1754,17 +1788,96 @@ def _open_parent_dir(parent):
     return real, fd
 
 
+def _same_or_within(path, parent):
+    a = os.path.normpath(path)
+    b = os.path.normpath(parent)
+    return a == b or _is_within(a, b)
+
+
+def _ancestor_paths(path):
+    cur = os.path.dirname(os.path.normpath(path))
+    seen = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        yield cur
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+
+
 def _check_tree_target(src_st, src_parent_real, src_name, dst_dir_real, dest_name):
-    dest_path = os.path.join(dst_dir_real, dest_name)
-    src_path = os.path.join(src_parent_real, src_name)
-    if dest_path == src_path:
+    src_entry = os.path.normpath(os.path.join(src_parent_real, src_name))
+    dst_entry = os.path.normpath(os.path.join(dst_dir_real, dest_name))
+    if src_entry == dst_entry:
         raise ValueError(t("El origen y el destino son la misma ruta.",
                            "The source and destination are the same path."))
+    if _is_within(src_entry, dst_entry):
+        raise ValueError(t("No se puede copiar o mover sobre una carpeta antecesora del origen.",
+                           "Refusing to copy or move onto an ancestor folder of the source."))
     if stat.S_ISDIR(src_st.st_mode):
-        src_real = src_path
-        if dst_dir_real == src_real or _is_within(dst_dir_real, src_real):
+        if _same_or_within(dst_dir_real, src_entry) or _same_or_within(dst_entry, src_entry):
             raise ValueError(t("No se puede copiar o mover una carpeta dentro de sí misma.",
                                "Refusing to copy or move a folder inside itself."))
+
+
+def _validate_target_relations(dst_fd, dst_real, raw_items):
+    src_entries = [os.path.normpath(it["entry"]) for it in raw_items]
+    src_dirs = [os.path.normpath(it["entry"]) for it in raw_items
+                if stat.S_ISDIR(it["st"].st_mode)]
+    src_ids = set()
+    for entry in src_entries:
+        for candidate in [entry] + list(_ancestor_paths(entry)):
+            try:
+                ast = os.lstat(candidate)
+            except OSError:
+                continue
+            if stat.S_ISDIR(ast.st_mode):
+                src_ids.add((ast.st_dev, ast.st_ino))
+    for it in raw_items:
+        target = os.path.normpath(it["target"])
+        for sp in src_entries:
+            if _same_or_within(sp, target):
+                raise ValueError(t("El destino es el origen o una carpeta antecesora del origen; se rechaza para no borrar datos ajenos.",
+                                   "The destination is the source or an ancestor of a source; refusing to avoid deleting unrelated data."))
+        for sd in src_dirs:
+            if _same_or_within(target, sd):
+                raise ValueError(t("El destino queda dentro de un origen que se está copiando o moviendo.",
+                                   "The destination is inside a source being copied or moved."))
+        if not _lexists_at(dst_fd, it["name"]):
+            continue
+        try:
+            tst = os.stat(it["name"], dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(tst.st_mode):
+            resolved = os.path.realpath(target)
+            for sp in src_entries:
+                if _same_or_within(sp, resolved):
+                    raise ValueError(t("El destino es un enlace simbólico a un antecesor del origen; se rechaza.",
+                                       "The destination is a symlink to an ancestor of the source; refusing."))
+            for sd in src_dirs:
+                if _same_or_within(resolved, sd):
+                    raise ValueError(t("El destino es un enlace simbólico dentro del origen; se rechaza.",
+                                       "The destination is a symlink inside the source; refusing."))
+        elif stat.S_ISDIR(tst.st_mode):
+            if (tst.st_dev, tst.st_ino) in src_ids:
+                raise ValueError(t("El destino es la misma carpeta que el origen o un alias de montaje/enlace; se rechaza.",
+                                   "The destination is the same folder as the source or a mount/symlink alias; refusing."))
+            for sp in src_entries:
+                if _same_or_within(sp, os.path.realpath(target)):
+                    raise ValueError(t("El destino es un alias de una carpeta antecesora del origen; se rechaza.",
+                                       "The destination aliases an ancestor of the source; refusing."))
+
+
+def _check_source_deletable(parent_fd, name):
+    st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    if stat.S_ISDIR(st.st_mode) and _tree_has_mount(parent_fd, name):
+        raise ValueError(t("El origen contiene un punto de montaje; no se copia ni se mueve.",
+                           "The source contains a mount point; refusing to copy or move it."))
+    if _is_mountpoint_path(os.path.join(os.readlink("/proc/self/fd/%d" % parent_fd), name)):
+        raise ValueError(t("No se copia ni se mueve un punto de montaje.",
+                           "Refusing to copy or move a mount point."))
 
 
 def _candidate_name(name, index, style):
@@ -1786,6 +1899,481 @@ def _unique_name_at(dir_fd, name, style):
             return candidate
         index += 1
     raise ValueError(t("No se pudo encontrar un nombre libre.", "Could not find a free name."))
+
+
+def _temp_name(kind):
+    return ".vein-%s-%d-%s" % (kind, os.getpid(), secrets.token_hex(8))
+
+
+def _stale_temp_pid(name):
+    for prefix in (".vein-copy-", ".vein-move-", ".vein-restore-"):
+        if name.startswith(prefix):
+            rest = name[len(prefix):]
+            head = rest.split("-", 1)[0]
+            if head.isdigit():
+                return int(head)
+            return None
+    return None
+
+
+def _cleanup_stale_temps(parent_fd):
+    """Remove hidden temporary entries left by dead Vein helper processes.
+
+    Backups (`.vein-backup-*`) are intentionally kept: they may contain the
+    only remaining copy of an overwritten user file after an interruption.
+    """
+    try:
+        names = os.listdir(parent_fd)
+    except OSError:
+        return
+    for name in names:
+        pid = _stale_temp_pid(name)
+        if pid is None or pid == os.getpid():
+            continue
+        alive = True
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            alive = False
+        except PermissionError:
+            alive = True
+        except OSError:
+            alive = True
+        if alive:
+            continue
+        try:
+            _remove_entry_at(parent_fd, name)
+        except (OSError, ValueError):
+            pass
+
+
+def _fsync_dir(fd):
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EROFS):
+            return
+        raise ValueError(t("No se pudo sincronizar el directorio en disco.",
+                           "Could not synchronize the directory to disk.")) from exc
+
+
+def _fsync_file(fd):
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        raise ValueError(t("No se pudieron sincronizar los datos en disco.",
+                           "Could not synchronize the data to disk.")) from exc
+
+
+def _tree_has_mount(parent_fd, name):
+    try:
+        st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), dir_fd=parent_fd)
+    except OSError:
+        return True
+    try:
+        if st.st_dev != os.fstat(parent_fd).st_dev or _is_mountpoint_fd(fd):
+            return True
+        for child in os.listdir(fd):
+            if _tree_has_mount(fd, child):
+                return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def _kind_char(mode):
+    if stat.S_ISREG(mode):
+        return "f"
+    if stat.S_ISDIR(mode):
+        return "d"
+    if stat.S_ISLNK(mode):
+        return "l"
+    raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
+
+
+def _identity_sig(st):
+    return (stat.S_IFMT(st.st_mode), st.st_dev, st.st_ino, st.st_size,
+            st.st_mtime_ns, st.st_ctime_ns, st.st_nlink, st.st_mode,
+            st.st_uid, st.st_gid)
+
+
+def _entry_record(st, kind):
+    return {
+        "kind": kind,
+        "mode": stat.S_IMODE(st.st_mode),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "atime_ns": st.st_atime_ns,
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "dev": st.st_dev,
+        "ino": st.st_ino,
+        "ctime_ns": st.st_ctime_ns,
+        "nlink": st.st_nlink,
+    }
+
+
+def _record_identity(rec):
+    ftype = {"f": stat.S_IFREG, "d": stat.S_IFDIR, "l": stat.S_IFLNK}[rec["kind"]]
+    return (ftype, rec["dev"], rec["ino"], rec["size"], rec["mtime_ns"],
+            rec["ctime_ns"], rec["nlink"], rec["mode"] | ftype,
+            rec["uid"], rec["gid"])
+
+
+def _apply_fd_metadata(fd, st):
+    mode = stat.S_IMODE(st.st_mode)
+    try:
+        os.fchown(fd, st.st_uid, st.st_gid)
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EACCES, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+    os.fchmod(fd, mode)
+    try:
+        os.utime(fd, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except (OSError, NotImplementedError):
+        pass
+
+
+def _apply_symlink_metadata(dst_fd, dst_name, st):
+    try:
+        os.chown(dst_name, st.st_uid, st.st_gid, dir_fd=dst_fd, follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass
+    try:
+        os.utime(dst_name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst_fd, follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass
+
+
+def _read_xattrs_fd(fd):
+    try:
+        names = os.listxattr(fd)
+    except (OSError, TypeError):
+        return {}
+    out = {}
+    for name in names:
+        if not (name.startswith("user.") or name.startswith("system.posix_acl_")):
+            continue
+        try:
+            out[name] = os.getxattr(fd, name)
+        except OSError:
+            pass
+    return out
+
+
+def _apply_xattrs_fd(src_fd, dst_fd, xattrs):
+    copied = {}
+    for name, value in xattrs.items():
+        try:
+            os.setxattr(dst_fd, name, value)
+        except OSError as exc:
+            if exc.errno in (errno.EPERM, errno.EACCES, errno.ENOTSUP,
+                             errno.EOPNOTSUPP, errno.EINVAL, errno.ENODATA):
+                continue
+            raise
+        copied[name] = value
+    return copied
+
+
+class _NullProgress:
+    def add(self, _amount):
+        pass
+    def finish(self):
+        pass
+
+
+def _copy_node(src_fd, src_name, dst_fd, dst_name, progress, manifest, rel, root_dev):
+    _check_cancel()
+    st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+    kind = _kind_char(st.st_mode)
+    if root_dev is None:
+        root_dev = st.st_dev
+    if kind == "d" and st.st_dev != root_dev:
+        raise ValueError(t("El origen contiene un punto de montaje; no se copia ni se mueve.",
+                           "The source contains a mount point; refusing to copy or move it."))
+    rec = _entry_record(st, kind)
+    manifest[rel] = rec
+    if kind == "f":
+        in_fd = os.open(src_name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=src_fd)
+        try:
+            fst = os.fstat(in_fd)
+            if _identity_sig(fst) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la copia.", "The source changed during the copy."))
+            rec["xattrs"] = _read_xattrs_fd(in_fd)
+            out_fd = os.open(dst_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC,
+                             0o600, dir_fd=dst_fd)
+            try:
+                digest = hashlib.sha256()
+                total = 0
+                while True:
+                    _check_cancel()
+                    chunk = os.read(in_fd, CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    _write_all(out_fd, chunk)
+                    total += len(chunk)
+                    progress.add(len(chunk))
+                fst2 = os.fstat(in_fd)
+                if _identity_sig(fst2) != _identity_sig(fst):
+                    raise SourceChangedError(t("El origen cambió durante la copia.", "The source changed during the copy."))
+                if total != fst.st_size:
+                    raise SourceChangedError(t("El origen cambió de tamaño durante la copia.", "The source size changed during the copy."))
+                rec["size"] = total
+                rec["hash"] = digest.hexdigest()
+                _apply_fd_metadata(out_fd, fst)
+                rec["copied_xattrs"] = _apply_xattrs_fd(in_fd, out_fd, rec["xattrs"])
+                _fsync_file(out_fd)
+            finally:
+                os.close(out_fd)
+        finally:
+            os.close(in_fd)
+    elif kind == "l":
+        target = os.readlink(src_name, dir_fd=src_fd)
+        os.symlink(target, dst_name, dir_fd=dst_fd)
+        rec["target"] = target
+        rec["size"] = len(os.fsencode(target))
+        _apply_symlink_metadata(dst_fd, dst_name, st)
+    else:
+        os.mkdir(dst_name, 0o700, dir_fd=dst_fd)
+        src_child_fd = os.open(src_name, _DIR_FLAGS, dir_fd=src_fd)
+        try:
+            if _identity_sig(os.fstat(src_child_fd)) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la copia.", "The source changed during the copy."))
+            if _is_mountpoint_fd(src_child_fd):
+                raise ValueError(t("El origen contiene un punto de montaje; no se copia ni se mueve.",
+                                   "The source contains a mount point; refusing to copy or move it."))
+            rec["xattrs"] = _read_xattrs_fd(src_child_fd)
+            dst_child_fd = os.open(dst_name, _DIR_FLAGS, dir_fd=dst_fd)
+            try:
+                for child in sorted(os.listdir(src_child_fd)):
+                    _check_cancel()
+                    child_rel = child if rel == "" else rel + "/" + child
+                    _copy_node(src_child_fd, child, dst_child_fd, child, progress, manifest, child_rel, root_dev)
+                st_after = os.fstat(src_child_fd)
+                if _identity_sig(st_after) != _identity_sig(st):
+                    raise SourceChangedError(t("El origen cambió durante la copia.", "The source changed during the copy."))
+                _apply_fd_metadata(dst_child_fd, st)
+                rec["copied_xattrs"] = _apply_xattrs_fd(src_child_fd, dst_child_fd, rec["xattrs"])
+                _fsync_dir(dst_child_fd)
+            finally:
+                os.close(dst_child_fd)
+        finally:
+            os.close(src_child_fd)
+
+
+def _scan_into(fd, name, rel, manifest, root_dev):
+    _check_cancel()
+    st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    kind = _kind_char(st.st_mode)
+    if root_dev is None:
+        root_dev = st.st_dev
+    if kind == "d" and st.st_dev != root_dev:
+        raise ValueError(t("El árbol contiene un punto de montaje.",
+                           "The tree contains a mount point."))
+    rec = _entry_record(st, kind)
+    manifest[rel] = rec
+    if kind == "f":
+        in_fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=fd)
+        try:
+            fst = os.fstat(in_fd)
+            if _identity_sig(fst) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.", "The source changed during verification."))
+            digest = hashlib.sha256()
+            total = 0
+            while True:
+                _check_cancel()
+                chunk = os.read(in_fd, CHUNK_SIZE)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                total += len(chunk)
+            if _identity_sig(os.fstat(in_fd)) != _identity_sig(fst) or total != fst.st_size:
+                raise SourceChangedError(t("El origen cambió durante la verificación.", "The source changed during verification."))
+            rec["hash"] = digest.hexdigest()
+            rec["size"] = total
+            rec["xattrs"] = _read_xattrs_fd(in_fd)
+        finally:
+            os.close(in_fd)
+    elif kind == "l":
+        rec["target"] = os.readlink(name, dir_fd=fd)
+        rec["size"] = len(os.fsencode(rec["target"]))
+    else:
+        child_fd = os.open(name, _DIR_FLAGS, dir_fd=fd)
+        try:
+            if _identity_sig(os.fstat(child_fd)) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.", "The source changed during verification."))
+            if _is_mountpoint_fd(child_fd):
+                raise ValueError(t("El árbol contiene un punto de montaje.",
+                                   "The tree contains a mount point."))
+            rec["xattrs"] = _read_xattrs_fd(child_fd)
+            for child in sorted(os.listdir(child_fd)):
+                child_rel = child if rel == "" else rel + "/" + child
+                _scan_into(child_fd, child, child_rel, manifest, root_dev)
+            if _identity_sig(os.fstat(child_fd)) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.", "The source changed during verification."))
+        finally:
+            os.close(child_fd)
+
+
+def _expected_children(manifest, rel):
+    prefix = "" if rel == "" else rel + "/"
+    out = []
+    for key in manifest:
+        if key == rel or not key.startswith(prefix):
+            continue
+        tail = key[len(prefix):]
+        if "/" not in tail:
+            out.append(tail)
+    return sorted(out)
+
+
+def _verify_into(fd, name, manifest, rel, check_identity, check_hash=True, rename_root=False):
+    _check_cancel()
+    if rel not in manifest:
+        raise SourceChangedError(t("La verificación encontró un elemento inesperado.", "Verification found an unexpected entry."))
+    rec = manifest[rel]
+    try:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except OSError as exc:
+        raise SourceChangedError(t("Falta un elemento durante la verificación.", "An entry is missing during verification.")) from exc
+    kind = _kind_char(st.st_mode)
+    if kind != rec["kind"]:
+        raise SourceChangedError(t("El tipo de un elemento no coincide.", "An entry type does not match."))
+    if check_identity:
+        ident = _identity_sig(st)
+        exp_ident = _record_identity(rec)
+        if rename_root and rel == "":
+            # A same-directory rename updates ctime on the moved inode; all
+            # other identity fields and the content hash are still enforced.
+            ident = ident[:5] + ident[6:]
+            exp_ident = exp_ident[:5] + exp_ident[6:]
+        if ident != exp_ident:
+            raise SourceChangedError(t("El origen cambió o fue reemplazado durante la operación.",
+                                       "The source changed or was replaced during the operation."))
+    else:
+        if stat.S_IMODE(st.st_mode) != rec["mode"] or st.st_mtime_ns != rec["mtime_ns"]:
+            raise SourceChangedError(t("Los permisos o la fecha copiados no coinciden.",
+                                       "Copied permissions or timestamps do not match."))
+        if os.geteuid() == 0 or rec["uid"] == os.geteuid():
+            if st.st_uid != rec["uid"]:
+                raise SourceChangedError(t("El propietario copiado no coincide.",
+                                           "Copied ownership does not match."))
+    if kind == "f":
+        if st.st_size != rec["size"]:
+            raise SourceChangedError(t("El tamaño de la copia no coincide con el origen.",
+                                       "Copied size does not match the source."))
+        in_fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=fd)
+        try:
+            fst = os.fstat(in_fd)
+            if check_identity and _identity_sig(fst) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.",
+                                           "The source changed during verification."))
+            if not check_identity and (fst.st_size != rec["size"] or fst.st_mtime_ns != rec["mtime_ns"]):
+                raise SourceChangedError(t("El archivo copiado cambió durante la verificación.",
+                                           "The copied file changed during verification."))
+            if check_hash:
+                digest = hashlib.sha256()
+                total = 0
+                while True:
+                    _check_cancel()
+                    chunk = os.read(in_fd, CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    total += len(chunk)
+                if total != rec["size"] or digest.hexdigest() != rec["hash"]:
+                    raise SourceChangedError(t("El contenido no coincide con el original.",
+                                               "Content does not match the original."))
+                if _identity_sig(os.fstat(in_fd)) != _identity_sig(fst):
+                    raise SourceChangedError(t("El origen cambió durante la verificación.",
+                                               "The source changed during verification."))
+            if check_identity and "xattrs" in rec:
+                if _read_xattrs_fd(in_fd) != rec["xattrs"]:
+                    raise SourceChangedError(t("Los atributos extendidos del origen cambiaron.",
+                                               "The source extended attributes changed."))
+            elif not check_identity:
+                expected_x = rec.get("copied_xattrs", rec.get("xattrs", {}))
+                if _read_xattrs_fd(in_fd) != expected_x:
+                    raise SourceChangedError(t("Los atributos extendidos copiados no coinciden.",
+                                               "Copied extended attributes do not match."))
+        finally:
+            os.close(in_fd)
+    elif kind == "l":
+        if os.readlink(name, dir_fd=fd) != rec["target"]:
+            raise SourceChangedError(t("El enlace copiado no coincide con el origen.",
+                                       "Copied symlink does not match the source."))
+    else:
+        child_fd = os.open(name, _DIR_FLAGS, dir_fd=fd)
+        try:
+            if _identity_sig(os.fstat(child_fd)) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.",
+                                           "The source changed during verification."))
+            if check_identity and _is_mountpoint_fd(child_fd):
+                raise ValueError(t("El árbol contiene un punto de montaje.",
+                                   "The tree contains a mount point."))
+            names = sorted(os.listdir(child_fd))
+            if names != _expected_children(manifest, rel):
+                raise SourceChangedError(t("El contenido copiado no coincide con el origen.",
+                                           "The copied tree does not match the source."))
+            for child in names:
+                child_rel = child if rel == "" else rel + "/" + child
+                _verify_into(child_fd, child, manifest, child_rel, check_identity, check_hash)
+            if check_identity and "xattrs" in rec:
+                if _read_xattrs_fd(child_fd) != rec["xattrs"]:
+                    raise SourceChangedError(t("Los atributos extendidos del origen cambiaron.",
+                                               "The source extended attributes changed."))
+            elif not check_identity:
+                expected_x = rec.get("copied_xattrs", rec.get("xattrs", {}))
+                if _read_xattrs_fd(child_fd) != expected_x:
+                    raise SourceChangedError(t("Los atributos extendidos copiados no coinciden.",
+                                               "Copied extended attributes do not match."))
+            if check_identity and _identity_sig(os.fstat(child_fd)) != _identity_sig(st):
+                raise SourceChangedError(t("El origen cambió durante la verificación.",
+                                           "The source changed during verification."))
+        finally:
+            os.close(child_fd)
+
+
+def _verify_node(src_fd, src_name, dst_fd, dst_name, expected=None):
+    st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+    root_dev = st.st_dev
+    if expected is None:
+        expected = {}
+        _scan_into(src_fd, src_name, "", expected, root_dev)
+        for rec in expected.values():
+            rec.setdefault("copied_xattrs", rec.get("xattrs", {}))
+    else:
+        _verify_into(src_fd, src_name, expected, "", True, True)
+    _verify_into(dst_fd, dst_name, expected, "", False, True)
+    return expected
+
+
+def _copy_to_temp(src_fd, src_name, dst_fd, kind, progress, manifest=None):
+    if manifest is None:
+        manifest = {}
+    root_dev = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False).st_dev
+    for _ in range(16):
+        tmp = _temp_name(kind)
+        if _lexists_at(dst_fd, tmp):
+            continue
+        try:
+            _copy_node(src_fd, src_name, dst_fd, tmp, progress, manifest, "", root_dev)
+        except FileExistsError:
+            manifest.clear()
+            continue
+        except Exception:
+            _remove_temp(dst_fd, tmp)
+            raise
+        return tmp, manifest
+    raise ValueError(t("No se pudo crear un archivo temporal seguro.",
+                       "Could not create a secure temporary file."))
 
 
 def _measure_at(parent_fd, name):
@@ -1855,126 +2443,13 @@ class _Progress:
             self._emit()
 
 
-def _copy_node(src_fd, src_name, dst_fd, dst_name, progress):
-    _check_cancel()
-    st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
-    mode = stat.S_IMODE(st.st_mode)
-    if stat.S_ISREG(st.st_mode):
-        in_fd = os.open(src_name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=src_fd)
-        try:
-            fst = os.fstat(in_fd)
-            if not stat.S_ISREG(fst.st_mode):
-                raise ValueError(t("El origen cambió durante la copia.", "The source changed during the copy."))
-            out_fd = os.open(dst_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC,
-                             0o600, dir_fd=dst_fd)
-            try:
-                while True:
-                    _check_cancel()
-                    chunk = os.read(in_fd, CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    _write_all(out_fd, chunk)
-                    progress.add(len(chunk))
-                try:
-                    os.utime(out_fd, ns=(st.st_atime_ns, st.st_mtime_ns))
-                except (OSError, NotImplementedError):
-                    pass
-                os.fchmod(out_fd, mode)
-            finally:
-                os.close(out_fd)
-        finally:
-            os.close(in_fd)
-    elif stat.S_ISLNK(st.st_mode):
-        target = os.readlink(src_name, dir_fd=src_fd)
-        os.symlink(target, dst_name, dir_fd=dst_fd)
-        try:
-            os.utime(dst_name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst_fd,
-                     follow_symlinks=False)
-        except (OSError, NotImplementedError):
-            pass
-    elif stat.S_ISDIR(st.st_mode):
-        os.mkdir(dst_name, 0o700, dir_fd=dst_fd)
-        src_child_fd = os.open(src_name, _DIR_FLAGS, dir_fd=src_fd)
-        try:
-            dst_child_fd = os.open(dst_name, _DIR_FLAGS, dir_fd=dst_fd)
-            try:
-                for child in sorted(os.listdir(src_child_fd)):
-                    _check_cancel()
-                    _copy_node(src_child_fd, child, dst_child_fd, child, progress)
-            finally:
-                os.close(dst_child_fd)
-        finally:
-            os.close(src_child_fd)
-        try:
-            os.utime(dst_name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst_fd,
-                     follow_symlinks=False)
-        except (OSError, NotImplementedError):
-            pass
-        try:
-            os.chmod(dst_name, mode, dir_fd=dst_fd)
-        except OSError:
-            pass
-    else:
-        raise ValueError(t("Tipo de archivo no soportado: %s", "Unsupported file type: %s") % src_name)
-
-
-def _verify_node(src_fd, src_name, dst_fd, dst_name):
-    _check_cancel()
-    src_st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
-    dst_st = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
-    if stat.S_IFMT(src_st.st_mode) != stat.S_IFMT(dst_st.st_mode):
-        raise ValueError(t("La copia de verificación no coincide.", "The verification copy does not match."))
-    if stat.S_ISREG(src_st.st_mode):
-        if src_st.st_size != dst_st.st_size:
-            raise ValueError(t("El tamaño copiado no coincide con el origen.",
-                               "The copied size does not match the source."))
-    elif stat.S_ISLNK(src_st.st_mode):
-        if os.readlink(src_name, dir_fd=src_fd) != os.readlink(dst_name, dir_fd=dst_fd):
-            raise ValueError(t("El enlace copiado no coincide con el origen.",
-                               "The copied link does not match the source."))
-    elif stat.S_ISDIR(src_st.st_mode):
-        sfd = os.open(src_name, _DIR_FLAGS, dir_fd=src_fd)
-        try:
-            dfd = os.open(dst_name, _DIR_FLAGS, dir_fd=dst_fd)
-            try:
-                src_names = sorted(os.listdir(sfd))
-                dst_names = sorted(os.listdir(dfd))
-                if src_names != dst_names:
-                    raise ValueError(t("El contenido copiado no coincide con el origen.",
-                                       "The copied tree does not match the source."))
-                for child in src_names:
-                    _verify_node(sfd, child, dfd, child)
-            finally:
-                os.close(dfd)
-        finally:
-            os.close(sfd)
-    else:
-        raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
-
-
-def _copy_to_temp(src_fd, src_name, dst_fd, kind, progress):
-    for _ in range(16):
-        tmp = ".vein-%s-%s" % (kind, secrets.token_hex(8))
-        if _lexists_at(dst_fd, tmp):
-            continue
-        try:
-            _copy_node(src_fd, src_name, dst_fd, tmp, progress)
-        except FileExistsError:
-            continue
-        except Exception:
-            _remove_temp(dst_fd, tmp)
-            raise
-        return tmp
-    raise ValueError(t("No se pudo crear un archivo temporal seguro.",
-                       "Could not create a secure temporary file."))
-
-
 def _commit_overwrite(tmp, target, dst_fd):
     try:
         dst_st = os.stat(target, dir_fd=dst_fd, follow_symlinks=False)
     except FileNotFoundError:
         try:
             _renameat2(tmp, target, dst_fd, dst_fd)
+            _fsync_dir(dst_fd)
             return
         except OSError as exc:
             if exc.errno != errno.EEXIST:
@@ -1983,20 +2458,28 @@ def _commit_overwrite(tmp, target, dst_fd):
     tmp_st = os.stat(tmp, dir_fd=dst_fd, follow_symlinks=False)
     if not stat.S_ISDIR(dst_st.st_mode) and not stat.S_ISDIR(tmp_st.st_mode):
         os.replace(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        _fsync_dir(dst_fd)
         return
-    backup = ".vein-backup-" + secrets.token_hex(8)
+    backup = _temp_name("backup")
     while _lexists_at(dst_fd, backup):
-        backup = ".vein-backup-" + secrets.token_hex(8)
+        backup = _temp_name("backup")
     os.rename(target, backup, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
     try:
         os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
     except Exception:
         try:
             os.rename(backup, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+            _fsync_dir(dst_fd)
         except OSError:
             pass
         raise
-    _remove_temp(dst_fd, backup)
+    _fsync_dir(dst_fd)
+    try:
+        _remove_entry_at(dst_fd, backup)
+    except Exception as exc:
+        raise ValueError(t("El destino se escribió, pero no se pudo eliminar la copia de seguridad anterior (%s); se conserva para recuperación.",
+                           "The new destination was written, but the previous backup (%s) could not be removed; it is kept for recovery.") % backup) from exc
+    _fsync_dir(dst_fd)
 
 
 def _commit_temp(dst_fd, dst_real, tmp, name, effective):
@@ -2010,6 +2493,7 @@ def _commit_temp(dst_fd, dst_real, tmp, name, effective):
             candidate = _unique_name_at(dst_fd, name, "rename")
             try:
                 _renameat2(tmp, candidate, dst_fd, dst_fd)
+                _fsync_dir(dst_fd)
                 return candidate
             except OSError as exc:
                 if exc.errno == errno.EEXIST:
@@ -2018,6 +2502,7 @@ def _commit_temp(dst_fd, dst_real, tmp, name, effective):
     if effective == "skip":
         try:
             _renameat2(tmp, name, dst_fd, dst_fd)
+            _fsync_dir(dst_fd)
             return name
         except OSError as exc:
             if exc.errno == errno.EEXIST:
@@ -2025,6 +2510,7 @@ def _commit_temp(dst_fd, dst_real, tmp, name, effective):
             raise
     try:
         _renameat2(tmp, name, dst_fd, dst_fd)
+        _fsync_dir(dst_fd)
         return name
     except OSError as exc:
         if exc.errno == errno.EEXIST:
@@ -2054,20 +2540,35 @@ def _preflight(sources, dst_real, dst_fd, conflict, kind, out):
         raise ValueError(t("Indica al menos un origen.", "Provide at least one source."))
     if conflict is not None and conflict not in CONFLICT_POLICIES:
         raise ValueError(t("Política de conflicto no válida.", "Invalid conflict policy."))
-    items = []
-    conflicts = []
-    planned = set()
+    raw_items = []
     for raw in sources:
         abs_src, st, _parent, parent_real, name = _stat_source(raw)
         if kind in ("copy", "duplicate") and not (
                 stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
             raise ValueError(t("Tipo de archivo no soportado: %s", "Unsupported file type: %s") % raw)
+        if kind in ("copy", "move"):
+            pfd = os.open(parent_real, _DIR_FLAGS)
+            try:
+                _check_source_deletable(pfd, name)
+            finally:
+                os.close(pfd)
+        if _is_mountpoint_path(abs_src):
+            raise ValueError(t("No se copia ni se mueve un punto de montaje: %s", "Refusing to copy or move a mount point: %s") % raw)
         _check_tree_target(st, parent_real, name, dst_real, name)
-        target = os.path.join(dst_real, name)
+        raw_items.append({"path": abs_src, "name": name, "parent_real": parent_real,
+                          "st": st, "entry": os.path.normpath(os.path.join(parent_real, name)),
+                          "target": os.path.normpath(os.path.join(dst_real, name))})
+    _validate_target_relations(dst_fd, dst_real, raw_items)
+    items = []
+    conflicts = []
+    planned = set()
+    for it in raw_items:
+        name = it["name"]
+        target = it["target"]
         exists = _lexists_at(dst_fd, name)
         if kind == "move" and conflict == "overwrite" and exists:
             target_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
-            if (st.st_dev, st.st_ino) == (target_st.st_dev, target_st.st_ino):
+            if (it["st"].st_dev, it["st"].st_ino) == (target_st.st_dev, target_st.st_ino):
                 raise ValueError(t("El origen y el destino son el mismo archivo.",
                                    "The source and destination are the same file."))
         if conflict is None:
@@ -2085,11 +2586,21 @@ def _preflight(sources, dst_real, dst_fd, conflict, kind, out):
                 effective = "overwrite" if _ask_replace(target, out) else "skip"
             else:
                 effective = "noreplace"
+        if effective == "overwrite" and exists:
+            target_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+            if stat.S_ISDIR(target_st.st_mode) and _tree_has_mount(dst_fd, name):
+                raise ValueError(t("El destino contiene un punto de montaje; no se sobrescribe.",
+                                   "The destination contains a mount point; refusing to overwrite it."))
+            if stat.S_ISLNK(target_st.st_mode) or stat.S_ISDIR(target_st.st_mode):
+                tst_real = os.path.realpath(target)
+                if any(_same_or_within(it["entry"], tst_real) for it in raw_items):
+                    raise ValueError(t("El destino es un enlace o alias de un origen o antecesor; se rechaza.",
+                                       "The destination is a symlink/alias of a source or ancestor; refusing."))
         if effective == "noreplace":
             if name in planned:
                 conflicts.append(target)
             planned.add(name)
-        items.append({"path": abs_src, "name": name, "parent_real": parent_real,
+        items.append({"path": it["path"], "name": name, "parent_real": it["parent_real"],
                       "effective": effective, "target": target})
     if conflicts:
         raise ConflictError(conflicts)
@@ -2101,15 +2612,17 @@ def copy_paths(sources, dest_dir, conflict=None, out=None):
     _check_cancel()
     dst_real, dst_fd = _resolve_dest_dir(dest_dir)
     try:
+        _cleanup_stale_temps(dst_fd)
         items = _preflight(sources, dst_real, dst_fd, conflict, "copy", stream)
         results = []
+        result_lines = []
         for item in items:
             _check_cancel()
             name = item["name"]
             target = item["target"]
             effective = item["effective"]
             if effective == "skip" and _lexists_at(dst_fd, name):
-                _emit(stream, "SKIPPED " + target)
+                result_lines.append("SKIPPED " + target)
                 results.append(("skipped", target))
                 continue
             src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
@@ -2117,28 +2630,32 @@ def copy_paths(sources, dest_dir, conflict=None, out=None):
                 _check_tree_target(src_st, src_parent_real, src_name, dst_real, name)
                 total = _measure_at(src_fd, src_name)
                 progress = _Progress(total, target, stream)
-                tmp = _copy_to_temp(src_fd, src_name, dst_fd, "copy", progress)
+                manifest = {}
+                tmp, manifest = _copy_to_temp(src_fd, src_name, dst_fd, "copy", progress, manifest)
                 moved = False
                 try:
-                    progress.finish()
+                    _verify_node(src_fd, src_name, dst_fd, tmp, manifest)
                     _check_cancel()
+                    progress.finish()
                     final_name = _commit_temp(dst_fd, dst_real, tmp, name, effective)
                     if final_name is None:
                         _remove_temp(dst_fd, tmp)
                         tmp = None
-                        _emit(stream, "SKIPPED " + target)
+                        result_lines.append("SKIPPED " + target)
                         results.append(("skipped", target))
                         continue
                     tmp = None
                     moved = True
                     final_target = os.path.join(dst_real, final_name)
-                    _emit(stream, "COPIED " + final_target)
+                    result_lines.append("COPIED " + final_target)
                     results.append(("copied", final_target))
                 finally:
                     if not moved and tmp is not None:
                         _remove_temp(dst_fd, tmp)
             finally:
                 os.close(src_fd)
+        for line in result_lines:
+            _emit(stream, line)
         return results
     finally:
         os.close(dst_fd)
@@ -2153,6 +2670,8 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
             candidate = _unique_name_at(dst_fd, name, "rename")
             try:
                 _renameat2(src_name, candidate, src_fd, dst_fd)
+                _fsync_dir(src_fd)
+                _fsync_dir(dst_fd)
                 return candidate
             except OSError as exc:
                 if exc.errno == errno.EEXIST:
@@ -2165,6 +2684,8 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
             return None
         try:
             _renameat2(src_name, name, src_fd, dst_fd)
+            _fsync_dir(src_fd)
+            _fsync_dir(dst_fd)
             return name
         except OSError as exc:
             if exc.errno == errno.EEXIST:
@@ -2178,6 +2699,8 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
         except FileNotFoundError:
             try:
                 _renameat2(src_name, name, src_fd, dst_fd)
+                _fsync_dir(src_fd)
+                _fsync_dir(dst_fd)
                 return name
             except OSError as exc:
                 if exc.errno == errno.EEXIST:
@@ -2190,20 +2713,30 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
         try:
             if not stat.S_ISDIR(dst_st.st_mode) and not stat.S_ISDIR(src_st.st_mode):
                 os.replace(src_name, name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+                _fsync_dir(src_fd)
+                _fsync_dir(dst_fd)
                 return name
-            backup = ".vein-backup-" + secrets.token_hex(8)
+            backup = _temp_name("backup")
             while _lexists_at(dst_fd, backup):
-                backup = ".vein-backup-" + secrets.token_hex(8)
+                backup = _temp_name("backup")
             os.rename(name, backup, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
             try:
                 os.rename(src_name, name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
             except Exception:
                 try:
                     os.rename(backup, name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                    _fsync_dir(dst_fd)
                 except OSError:
                     pass
                 raise
-            _remove_temp(dst_fd, backup)
+            _fsync_dir(src_fd)
+            _fsync_dir(dst_fd)
+            try:
+                _remove_entry_at(dst_fd, backup)
+            except Exception as exc:
+                raise ValueError(t("El origen se movió, pero no se pudo eliminar la copia de seguridad anterior (%s); se conserva para recuperación.",
+                                   "The source was moved, but the previous backup (%s) could not be removed; it is kept for recovery.") % backup) from exc
+            _fsync_dir(dst_fd)
             return name
         except OSError as exc:
             if exc.errno == errno.EXDEV:
@@ -2211,6 +2744,8 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
             raise
     try:
         _renameat2(src_name, name, src_fd, dst_fd)
+        _fsync_dir(src_fd)
+        _fsync_dir(dst_fd)
         return name
     except OSError as exc:
         if exc.errno == errno.EEXIST:
@@ -2220,14 +2755,49 @@ def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
         raise
 
 
+def _delete_source_verified(src_fd, src_name, manifest):
+    """Verify source identity/content once more, quarantine by atomic rename,
+    verify the quarantine again, then delete. On any uncertainty the original
+    bytes are kept (at the original name or at the quarantine name)."""
+    _check_cancel()
+    _verify_node(src_fd, src_name, src_fd, src_name, manifest)
+    tomb = _temp_name("moved")
+    while _lexists_at(src_fd, tomb):
+        tomb = _temp_name("moved")
+    _renameat2(src_name, tomb, src_fd, src_fd)
+    _fsync_dir(src_fd)
+    try:
+        _verify_into(src_fd, tomb, manifest, "", True, True, True)
+    except Exception as exc:
+        restored = False
+        if not _lexists_at(src_fd, src_name):
+            try:
+                _renameat2(tomb, src_name, src_fd, src_fd)
+                _fsync_dir(src_fd)
+                restored = True
+            except OSError:
+                restored = False
+        where = os.path.join(os.path.realpath("/proc/self/fd/%d" % src_fd), src_name if restored else tomb)
+        raise SourceChangedError(t("El origen cambió durante la verificación final; no se eliminó. Se conserva en %s. %s",
+                                   "The source changed during final verification; it was not deleted. It is kept at %s. %s") % (where, exc)) from exc
+    try:
+        _remove_entry_at(src_fd, tomb)
+    except Exception as exc:
+        where = os.path.join(os.path.realpath("/proc/self/fd/%d" % src_fd), tomb)
+        raise ValueError(t("El destino se completó, pero no se pudo eliminar el origen de forma segura; los datos restantes se conservan en %s.",
+                           "The destination completed, but the source could not be safely removed; remaining data is kept at %s.") % where) from exc
+    _fsync_dir(src_fd)
+
+
 def _move_cross_fs(src_fd, src_name, dst_fd, dst_real, name, effective, target, stream):
     if effective == "skip" and _lexists_at(dst_fd, name):
         return None
     total = _measure_at(src_fd, src_name)
     progress = _Progress(total, target, stream)
-    tmp = _copy_to_temp(src_fd, src_name, dst_fd, "move", progress)
+    manifest = {}
+    tmp, manifest = _copy_to_temp(src_fd, src_name, dst_fd, "move", progress, manifest)
     try:
-        _verify_node(src_fd, src_name, dst_fd, tmp)
+        _verify_node(src_fd, src_name, dst_fd, tmp, manifest)
         _check_cancel()
         progress.finish()
         final_name = _commit_temp(dst_fd, dst_real, tmp, name, effective)
@@ -2237,10 +2807,10 @@ def _move_cross_fs(src_fd, src_name, dst_fd, dst_real, name, effective, target, 
             return None
         tmp = None
         try:
-            _remove_entry_at(src_fd, src_name)
-        except OSError as exc:
-            raise ValueError(t("La copia se completó en el destino, pero no se pudo eliminar el origen.",
-                               "The copy reached the destination, but the source could not be removed.")) from exc
+            _delete_source_verified(src_fd, src_name, manifest)
+        except Exception as exc:
+            raise ValueError(t("Destino completado en %s, pero la operación quedó incompleta: no se eliminó el origen con seguridad y se conserva. %s",
+                               "Destination completed at %s, but the operation is incomplete: the source was not deleted safely and is kept. %s") % (os.path.join(dst_real, final_name), exc)) from exc
         return final_name
     finally:
         if tmp is not None:
@@ -2252,15 +2822,17 @@ def move_paths(sources, dest_dir, conflict=None, out=None):
     _check_cancel()
     dst_real, dst_fd = _resolve_dest_dir(dest_dir)
     try:
+        _cleanup_stale_temps(dst_fd)
         items = _preflight(sources, dst_real, dst_fd, conflict, "move", stream)
         results = []
+        result_lines = []
         for item in items:
             _check_cancel()
             name = item["name"]
             target = item["target"]
             effective = item["effective"]
             if effective == "skip" and _lexists_at(dst_fd, name):
-                _emit(stream, "SKIPPED " + target)
+                result_lines.append("SKIPPED " + target)
                 results.append(("skipped", target))
                 continue
             src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
@@ -2283,14 +2855,16 @@ def move_paths(sources, dest_dir, conflict=None, out=None):
                     final_name = _move_cross_fs(src_fd, src_name, dst_fd, dst_real,
                                                 name, effective, target, stream)
                 if final_name is None:
-                    _emit(stream, "SKIPPED " + target)
+                    result_lines.append("SKIPPED " + target)
                     results.append(("skipped", target))
                     continue
                 final_target = os.path.join(dst_real, final_name)
-                _emit(stream, "MOVED " + final_target)
+                result_lines.append("MOVED " + final_target)
                 results.append(("moved", final_target))
             finally:
                 os.close(src_fd)
+        for line in result_lines:
+            _emit(stream, line)
         return results
     finally:
         os.close(dst_fd)
@@ -2307,18 +2881,24 @@ def duplicate_path(path, out=None):
     try:
         if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
             raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
+        if _is_mountpoint_path(abs_src) or (stat.S_ISDIR(st.st_mode) and _tree_has_mount(parent_fd, name)):
+            raise ValueError(t("No se duplica un punto de montaje.", "Refusing to duplicate a mount point."))
+        _cleanup_stale_temps(parent_fd)
         target_name = _unique_name_at(parent_fd, name, "copy")
         target = os.path.join(parent_real, target_name)
         total = _measure_at(parent_fd, name)
         progress = _Progress(total, target, stream)
-        tmp = _copy_to_temp(parent_fd, name, parent_fd, "copy", progress)
+        manifest = {}
+        tmp, manifest = _copy_to_temp(parent_fd, name, parent_fd, "copy", progress, manifest)
         moved = False
         try:
+            _verify_node(parent_fd, name, parent_fd, tmp, manifest)
             progress.finish()
             _check_cancel()
             while True:
                 try:
                     _renameat2(tmp, target_name, parent_fd, parent_fd)
+                    _fsync_dir(parent_fd)
                     moved = True
                     tmp = None
                     break
@@ -2347,6 +2927,7 @@ def make_dir(parent, name, out=None):
             os.mkdir(name, 0o777, dir_fd=parent_fd)
         except FileExistsError:
             raise ConflictError([path]) from None
+        _fsync_dir(parent_fd)
         return path
     finally:
         os.close(parent_fd)
@@ -2362,13 +2943,18 @@ def touch_file(parent, name, out=None):
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
         try:
             fd = os.open(name, flags, 0o666, dir_fd=parent_fd)
-            os.close(fd)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            _fsync_dir(parent_fd)
             created = True
         except FileExistsError:
             try:
                 os.utime(name, None, dir_fd=parent_fd, follow_symlinks=False)
             except NotImplementedError:
                 os.utime(path, None)
+            _fsync_dir(parent_fd)
         return path, created
     finally:
         os.close(parent_fd)
