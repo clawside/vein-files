@@ -479,3 +479,275 @@ test "vein thumbnail cache evicts round robin without dropping the new item" {
     assert next_evict_index(names.clone(), 1u64, "c.jpg") == 1u64
     assert next_evict_index(names.clone(), 2u64, "z.jpg") == 2u64
 }
+
+
+test "vein v06 bounded queue drops aux under backpressure" {
+    provide { std.os.Libc } {
+        let app = App {}
+        let tab = State { id: 7u64, gen: 1u64 }
+        tab.thumb_pending.push("a.png")
+        app.tabs.push(tab)
+        app.inflight_thumbs = 1u64
+        app.pending.push(PendingTask { req: 99u64, tab: 7u64, gen: 1u64, kind: 1u8, name: "a.png", path: "/a.png" })
+        app.out.bytes = 262_144u64
+        app_enqueue_local(mut app, "THUMB 99 7 1 L2E%2E%2F
+")
+        assert app.out.lines.len() == 0u64
+        assert app.pending.len() == 0u64
+        assert app.inflight_thumbs == 0u64
+        assert app.tabs[0].thumb_pending.len() == 0u64
+    }
+}
+
+test "vein v06 critical queue overflow fails the load instead of hanging" {
+    provide { std.os.Libc } {
+        let app = App {}
+        let tab = State { id: 8u64, gen: 1u64 }
+        tab.loading = true
+        tab.load_kind = 0u8
+        app.tabs.push(tab)
+        app.out.bytes = 1_048_576u64
+        app_enqueue_local(mut app, "LIST 5 8 1 0 Lw==
+")
+        assert !app.tabs[0].loading
+        assert app.tabs[0].error
+        assert app.tabs[0].notice != ""
+    }
+}
+
+test "vein v06 partial nonblocking writes keep remainder queued" {
+    provide { std.os.Libc, std.sys.ProcSys } {
+        let p = std.sys.PipePair { read: -1i32, write: -1i32 }
+        std.sys.ProcSys.pipe(mut p)?
+        std.os.fcntl_nonblocking(p.write, true)?
+        let q = OutQueue {}
+        let bytes: Vec<u8> = []
+        for _ in 0..131072u64 { bytes.push(88u8) }
+        let big = std.text.from_utf8_lossy(bytes.view_of())
+        out_enqueue(mut q, big)
+        assert q.bytes == 131072u64
+        let r = out_flush(mut q, p.write, 262_144u64)
+        assert r >= 0i32
+        assert q.bytes > 0u64 && q.bytes < 131072u64
+        // A second write while the pipe is full must also return promptly.
+        let r2 = out_flush(mut q, p.write, 262_144u64)
+        assert r2 <= 0i32
+        std.sys.close_raw(p.read)
+        std.sys.close_raw(p.write)
+    }
+}
+
+test "vein v06 worker disconnect releases UI instead of hanging" {
+    let app = App {}
+    let tab = State { id: 4u64, gen: 2u64 }
+    tab.loading = true
+    tab.async_on = true
+    tab.req_fd = 5i32
+    tab.pv_pending = true
+    app.tabs.push(tab)
+    app.async_on = true
+    app.pending.push(PendingTask { req: 1u64, tab: 4u64, gen: 2u64, kind: 1u8, name: "x", path: "/x" })
+    app.inflight_thumbs = 1u64
+    handle_local_disconnect(mut app)
+    assert app.worker_dead && !app.async_on
+    assert app.pending.len() == 0u64 && app.inflight_thumbs == 0u64
+    assert !app.tabs[0].loading && app.tabs[0].error && !app.tabs[0].async_on
+    assert app.tabs[0].req_fd == -1i32 && !app.tabs[0].pv_pending
+    assert app.tabs[0].notice != ""
+    handle_local_disconnect(mut app)
+    assert app.worker_dead
+}
+
+test "vein v06 closing a tab cancels its work and releases pending thumbs" {
+    let app = App {}
+    app.tabs.push(State { id: 7u64, gen: 3u64 })
+    app.tabs.push(State { id: 8u64, gen: 1u64 })
+    app.pending.push(PendingTask { req: 1u64, tab: 7u64, gen: 3u64, kind: 1u8, name: "a", path: "/a" })
+    app.pending.push(PendingTask { req: 2u64, tab: 8u64, gen: 1u64, kind: 1u8, name: "b", path: "/b" })
+    app.inflight_thumbs = 2u64
+    cancel_tab_work(mut app, 0u64)
+    assert app.outbox.len() == 1u64
+    assert app.outbox[0] == "CANCEL 7 4\n"
+    assert app.pending.len() == 1u64 && app.pending[0].tab == 8u64
+    assert app.inflight_thumbs == 1u64
+}
+
+test "vein v06 worker cancellation map and bounded task queue" {
+    provide { std.os.Libc } {
+        let w = WState {}
+        w_register_cancel(mut w, 5u64, 3u64)
+        w_register_cancel(mut w, 5u64, 2u64)
+        assert w_cancelled(w, 5u64, 2u64) && !w_cancelled(w, 5u64, 3u64)
+        assert !w_cancelled(w, 6u64, 0u64)
+        let q = WState {}
+        for i in 0..70u64 { w_accept_line(mut q, -1i32, "THUMB ${i} 1 1 eA==") }
+        assert q.tasks.len() == 64u64
+        w_accept_line(mut q, -1i32, "QUIT")
+        assert q.quit
+    }
+}
+
+test "vein v06 place identities survive USB insertion before network" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/media")?
+        std.sys.Fs.create_dir("/media/U1")?
+        std.sys.Fs.create_dir("/media/U2")?
+        std.sys.Fs.create_dir("/gvfs")?
+        let s = State {}
+        desktop(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        assert place_kind(s, 7u64) == 8u8 && place_kind(s, 8u64) == 9u8
+        refresh_usb(mut s)
+        assert s.places.len() == 11u64
+        assert place_kind(s, 7u64) == 7u8 && place_kind(s, 8u64) == 7u8
+        assert kind_index(s, 8u8) == .Some(9u64)
+        assert kind_index(s, 9u8) == .Some(10u64)
+        assert gvfs_root(s) == "/gvfs"
+        assert place_kind(s, kind_index(s, 8u8) ?? 0u64) == 8u8
+    }
+}
+
+
+test "vein v06 sorting by size type and date" {
+    let items: Vec<WItem> = [WItem { name: "b.txt", kind: .File, size: 30u64, mtime: 10i64 }, WItem { name: "dir", kind: .Dir, size: 0u64, mtime: 5i64 }, WItem { name: "a.md", kind: .File, size: 10u64, mtime: 30i64 }, WItem { name: "c.txt", kind: .File, size: 20u64, mtime: 20i64 }]
+    sort_witems(mut items, 1u8, false)
+    assert items[0].name == "dir" && items[1].name == "a.md" && items[2].name == "c.txt" && items[3].name == "b.txt"
+    sort_witems(mut items, 1u8, true)
+    assert items[0].name == "dir" && items[1].name == "b.txt" && items[3].name == "a.md"
+    let t: Vec<WItem> = [WItem { name: "z.md", kind: .File, size: 1u64, mtime: 0i64 }, WItem { name: "a.txt", kind: .File, size: 1u64, mtime: 0i64 }, WItem { name: "m.txt", kind: .File, size: 1u64, mtime: 0i64 }]
+    sort_witems(mut t, 2u8, false)
+    assert t[0].name == "z.md" && t[1].name == "a.txt" && t[2].name == "m.txt"
+    let d: Vec<WItem> = [WItem { name: "a", kind: .File, size: 1u64, mtime: 30i64 }, WItem { name: "b", kind: .File, size: 1u64, mtime: 10i64 }, WItem { name: "c", kind: .File, size: 1u64, mtime: 20i64 }]
+    sort_witems(mut d, 3u8, false)
+    assert d[0].name == "b" && d[1].name == "c" && d[2].name == "a"
+}
+
+test "vein v06 keyboard move changes selection and clamps" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        s.rows.push(std.sys.DirEntry { name: "one", kind: .Dir })
+        s.rows.push(std.sys.DirEntry { name: "two", kind: .File })
+        s.selected = "one"
+        apply(mut s, .KeyMove(1))
+        assert s.selected == "two" && !s.directory && s.picked.len() == 1u64 && s.picked[0] == "two"
+        apply(mut s, .KeyMove(1))
+        assert s.selected == "two"
+        apply(mut s, .KeyMove(-5))
+        assert s.selected == "one" && s.directory
+    }
+}
+
+test "vein v06 bookmarks persist in config" {
+    provide { std.sys.MemFs } {
+        let s = State {}
+        desktop_setup(mut s, "/home/test", "/cfg", "/data", "/media", "/gvfs")
+        s.bookmarks.push("/tmp/alpha")
+        s.bookmarks.push("/tmp/beta")
+        save_bookmarks(s)
+        let r = State {}
+        desktop_setup(mut r, "/home/test", "/cfg", "/data", "/media", "/gvfs")
+        assert r.bookmarks.len() == 2u64 && r.bookmarks[0] == "/tmp/alpha" && r.bookmarks[1] == "/tmp/beta"
+        assert r.bookmarks[0] != r.bookmarks[1]
+    }
+}
+
+test "vein v06 modals render headless" {
+    let app = App {}
+    let s = State {}
+    s.dialog = 1u8
+    s.dialog_text = "prueba"
+    s.props_open = true
+    s.props_title = "Propiedades"
+    s.props_text = "size=10"
+    s.conflict_open = true
+    s.conflict_text = "/tmp/a"
+    app.tabs.push(move s)
+    let sh = ui.Window.headless_with(ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {}, ui.Capabilities.from_bits(ui.CAP_UI_SCALE))
+    let w = ui.Scene.open<Msg>(512u64, 990.0, 720.0)
+    let kind = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+    assert !(kind is ui.engine.FrameKind.Idle)
+}
+
+test "vein v06 operation jobs track progress conflict and properties" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/runop")?
+        let app = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app.tabs.push(State { id: 9u64, gen: 1u64 })
+        let src: Vec<str> = ["/tmp/a.txt"]
+        start_op(mut app, "copy", "/tmp/dst", src, "")
+        assert app.op_jobs.len() == 1u64 && app.svc_outbox.len() == 1u64
+        assert app.svc_outbox[0].starts_with("OP ")
+        let req = app.op_jobs[0].req
+        handle_op_start(mut app, req)
+        assert app.op_active_req == req && app.op_label == "Copiando"
+        let outp = b64("CONFLICT /tmp/dst/a.txt")
+        handle_op_done(mut app, req, "4", outp, "")
+        assert app.op_active_req == 0u64 && app.tabs[0].conflict_open && app.conflict_job.kind == "copy"
+        let app2 = App { async_on: true, svc_dead: false, opdir: "/runop" }
+        app2.tabs.push(State { id: 10u64, gen: 1u64 })
+        start_op(mut app2, "properties", "/tmp/a.txt", [], "")
+        let r2 = app2.op_jobs[0].req
+        handle_op_done(mut app2, r2, "0", "size=42\ntype=file\n", "")
+        assert app2.tabs[0].props_open && app2.tabs[0].props_text != ""
+    }
+}
+
+test "vein v06 sidebar identity catches network after USB removal" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/media")?
+        std.sys.Fs.create_dir("/media/U1")?
+        std.sys.Fs.create_dir("/gvfs")?
+        let s = State {}
+        desktop_setup(mut s, "/home/test", "/", "/data", "/media", "/gvfs")
+        refresh_usb(mut s)
+        assert kind_index(s, 8u8) == .Some(8u64)
+        std.sys.Fs.remove_tree("/media/U1")?
+        refresh_usb(mut s)
+        assert kind_index(s, 8u8) == .Some(7u64) && kind_index(s, 9u8) == .Some(8u64)
+        assert gvfs_root(s) == "/gvfs" && place_kind(s, 7u64) == 8u8
+    }
+}
+
+
+test "vein v06 freedesktop thumbnail cache metadata and invalidation" {
+    provide { std.sys.MemFs } {
+        assert md5_hex("hello world") == "5eb63bbbe01eeed093cb22bb8f5acdc3"
+        assert uri_encode_path("/tmp/a b.txt") == "file:///tmp/a%20b.txt"
+        std.sys.Fs.create_dir("/cache")?
+        let img = image.Image { w: 2u32, h: 2u32, pixels: [255u8,0u8,0u8,255u8, 0u8,255u8,0u8,255u8, 0u8,0u8,255u8,255u8, 255u8,255u8,0u8,255u8] }
+        let w = WState { cache_dir: "/cache", cache_files: 10u64, cache_bytes: 1000000u64 }
+        write_thumb_cache(mut w, "/photos/a.png", 1234567890000000000i64, img)
+        let cached = read_cached_thumb("/cache", "/photos/a.png", 1234567890000000000i64, 100u64)
+        assert cached is .Some(_)
+        assert read_cached_thumb("/cache", "/photos/a.png", 1234567899999999999i64, 100u64) is .None
+        assert read_cached_thumb("/cache", "/photos/other.png", 1234567890000000000i64, 100u64) is .None
+        let maybe = read_cached_thumb("/cache", "/photos/a.png", 1234567890000000000i64, 100u64)
+        match maybe {
+            .Some(im) => { assert im.w == 2u32 && im.h == 2u32 },
+            .None => { assert false }
+        }
+    }
+}
+
+test "vein v06 thumbnail cache obeys limits and setting parser" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/cache")?
+        std.sys.Fs.create_dir("/cfg")?
+        std.sys.Fs.create_dir("/cfg/vein-files")?
+        std.sys.write_text("/cfg/vein-files/cache.conf", "thumbnail_files=1\nthumbnail_disk_mb=1\nmemory_entries=77\n")?
+        assert setting_u64("/cfg/vein-files", "thumbnail_files", 10u64, 1u64, 100u64) == 1u64
+        assert setting_u64("/cfg/vein-files", "memory_entries", 512u64, 32u64, 4096u64) == 77u64
+        assert setting_u64("/cfg/vein-files", "missing", 9u64, 1u64, 100u64) == 9u64
+        let s = State {}
+        desktop_setup(mut s, "/home/test", "/cfg", "/data", "/media", "/gvfs")
+        assert s.thumb_limit == 77u64
+        let img = image.Image { w: 1u32, h: 1u32, pixels: [255u8,0u8,0u8,255u8] }
+        let w = WState { cache_dir: "/cache", cache_files: 1u64, cache_bytes: 10_000_000u64 }
+        write_thumb_cache(mut w, "/photos/one.png", 1000000000i64, img)
+        write_thumb_cache(mut w, "/photos/two.png", 2000000000i64, img)
+        prune_thumb_cache("/cache", 1u64, 10_000_000u64)
+        let entries = std.sys.Fs.list("/cache")?
+        let pngs = 0u64
+        for e in entries { if e.name.ends_with(".png") { pngs += 1u64 } }
+        assert pngs <= 1u64
+    }
+}

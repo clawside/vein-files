@@ -20,7 +20,7 @@ fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
 }
 
 fn blank_context(trash: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
-    if !trash { return .Pass }
+    let _ = trash
     if e.kind is .Down { button: .Right, .. } {
         let x = (e.rect.x + e.x).to_u32()
         let y = (e.rect.y + e.y).to_u32()
@@ -38,39 +38,50 @@ fn trash_place_context(move e: ui.InputEvent) -> ui.Reply<Msg> {
     .Pass
 }
 
-fn action(mut s: State, code: u64) needs { std.sys.Fs, std.sys.Process } {
-    if code == 5 { s.menu = false; s.blank_menu = false; return }
-    if !s.menu { return }
-    let background = code == 9 || code == 10
-    if !background && s.selected == "" { return }
-    let name = s.selected.clone()
-    let here = s.path.clone()
-    let h = s.hidden
-    let english = s.english
-    let path = if background { s.trash.clone() } else { std.path.join(here, name.clone()) }
-    s.menu = false
-    s.blank_menu = false
-    if code == 0 && s.directory { visit(mut s, path); return }
-    let op = if code == 0 { "open" } else if code == 1 { "choose" } else if code == 2 { "edit" } else if code == 3 { "rename" } else if code == 4 { "trash" } else if code == 6 { "extract" } else if code == 7 { "mount" } else if code == 8 { "restore" } else if code == 9 { "empty-trash" } else if code == 10 { "restore-all" } else if code == 11 { "delete" } else { "" }
+fn action(mut app: App, code: u64) needs { std.sys.Fs, std.sys.Process } {
+    let ix = app.active
+    if ix >= app.tabs.len() { return }
+    if code == 5u64 { app.tabs[ix].menu = false; app.tabs[ix].blank_menu = false; return }
+    if app.tabs[ix].dialog != 0u8 || app.tabs[ix].props_open || app.tabs[ix].conflict_open { return }
+    if !app.tabs[ix].menu { return }
+    let background = code == 9u64 || code == 10u64
+    if !background && app.tabs[ix].selected == "" { return }
+    let name = app.tabs[ix].selected.clone()
+    let here = app.tabs[ix].path.clone()
+    let h = app.tabs[ix].hidden
+    let english = app.tabs[ix].english
+    let is_dir = app.tabs[ix].directory
+    let path = if background { app.tabs[ix].trash.clone() } else if app.tabs[ix].search_active && app.tabs[ix].search_paths.len() == app.tabs[ix].rows.len() && index_of(app.tabs[ix], name.clone()) is .Some(ri) { app.tabs[ix].search_paths[ri].clone() } else { std.path.join(here, name.clone()) }
+    app.tabs[ix].menu = false
+    app.tabs[ix].blank_menu = false
+    if code == 0u64 && is_dir { visit(mut app.tabs[ix], path); return }
+    let op = action_op(code)
     if op == "" { return }
+    if app.async_on && !app.svc_dead {
+        let req = std.sync.next_unique_id()
+        let tabid = app.tabs[ix].id
+        let gen = app.tabs[ix].gen
+        app.svc_outbox.push("ACTION ${req} ${code} ${tabid} ${gen} ${b64(path)}\n")
+        return
+    }
+    // Basic fallback when workers could not be started.
     let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
     let base = std.path.parent(exe) ?? ""
-    if base == "" { s.notice = txt(english, "No se encontró el asistente", "Helper not found"); return }
+    if base == "" { app.tabs[ix].notice = txt(english, "No se encontró el asistente", "Helper not found"); return }
     let cmd = std.sys.command("/usr/bin/python3")
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, std.path.join(base, "vein_actions.py"))
     std.sys.arg(mut cmd, op)
     std.sys.arg(mut cmd, path)
     let output = try { std.sys.Process.run_status(cmd)? } catch {
-        std.sys.IoError { .. } => { s.notice = txt(english, "No se pudo iniciar Python", "Could not start Python"); return }
+        std.sys.IoError { .. } => { app.tabs[ix].notice = txt(english, "No se pudo iniciar Python", "Could not start Python"); return }
     }
     if output.status is std.sys.Exit.Code { code: 0 } {
-        if code >= 3 { load(mut s, here, h) }
+        if code >= 3 { load(mut app.tabs[ix], here, h) }
     } else if !(output.status is std.sys.Exit.Code { code: 2 }) {
-        s.notice = txt(english, "Acción fallida. Comprueba permisos, PyGObject y GTK 3.", "Action failed. Check permissions, PyGObject and GTK 3.")
+        app.tabs[ix].notice = txt(english, "Acción fallida. Comprueba permisos, PyGObject y GTK 3.", "Action failed. Check permissions, PyGObject and GTK 3.")
     }
 }
-
 
 fn apply_net_lines(mut s: State, out: str) {
     let uris: Vec<str> = []

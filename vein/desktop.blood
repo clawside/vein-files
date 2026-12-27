@@ -144,9 +144,26 @@ fn mount_display(name: str) -> str {
     name.clone()
 }
 
+fn place_kind(s: State, i: u64) -> u8 {
+    if i < s.place_kinds.len() { return s.place_kinds[i] }
+    if s.places.len() >= 2u64 && i + 2u64 == s.places.len() { return 8u8 }
+    if s.places.len() >= 1u64 && i + 1u64 == s.places.len() { return 9u8 }
+    if i >= 7u64 { return 7u8 }
+    i.to_u8()
+}
+
+fn kind_index(s: State, kind: u8) -> Option<u64> {
+    let i = 0u64
+    while i < s.places.len() {
+        if place_kind(s, i) == kind { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
 fn gvfs_root(s: State) -> str {
-    let n = s.places.len()
-    if n >= 2u64 { s.places[n - 2u64].clone() } else { "" }
+    if kind_index(s, 8u8) is .Some(i) { return s.places[i].clone() }
+    ""
 }
 
 fn entry_display(s: State, name: str) -> str {
@@ -186,6 +203,13 @@ fn tab_title(root: str, path: str, english: bool, home: str) -> str {
 
 fn desktop_setup(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
     s.home = home.clone()
+    s.config = std.path.join(config.clone(), "vein-files")
+    s.thumb_limit = setting_u64(s.config.clone(), "memory_entries", 512u64, 32u64, 4096u64)
+    let bm = try { std.sys.Fs.read_text(std.path.join(s.config.clone(), "bookmarks"))? } catch { _ => "" }
+    for line in std.text.split(bm, "\n") {
+        let p = line.trim()
+        if p.starts_with("/") && !in_names(s.bookmarks.clone(), p.clone()) && s.bookmarks.len() < 50u64 { s.bookmarks.push(p.clone()) }
+    }
     s.media = media.clone()
     s.trash = std.path.join(data, "Trash/files")
     let dirs = std.sys.Fs.read_text(std.path.join(config, "user-dirs.dirs")) ?? ""
@@ -198,6 +222,7 @@ fn desktop_setup(mut s: State, home: str, config: str, data: str, media: str, ne
     } else {
         s.labels = ["Inicio", "Equipo", "Documentos", "Música", "Imágenes", "Videos", "Descargas", "Red", "Papelera"]
     }
+    s.place_kinds = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 8u8, 9u8]
     s.nets = ["@connect"]
     s.net_labels = [txt(s.english, "Conectar…", "Connect…")]
 }
@@ -253,28 +278,41 @@ fn network_mounted(net: str) -> bool needs { std.sys.Fs } {
 
 fn refresh_usb(mut s: State) needs { std.sys.Fs } {
     if s.media == "" || s.places.len() < 9u64 || s.labels.len() < 9u64 { return }
-    let n = s.places.len()
     let net_root = gvfs_root(s)
     let next_places: Vec<str> = []
     let next_labels: Vec<str> = []
-    for j in 0..7u64 {
-        next_places.push(s.places[j].clone())
-        next_labels.push(s.labels[j].clone())
+    let next_kinds: Vec<u8> = []
+    // Personal shortcuts keep their relative order; identity comes from
+    // place_kinds, never from a fixed index.
+    for j in 0..s.places.len() {
+        let k = place_kind(s, j)
+        if k < 7u8 && j < s.labels.len() {
+            next_places.push(s.places[j].clone())
+            next_labels.push(s.labels[j].clone())
+            next_kinds.push(k)
+        }
     }
     for name in usb_dirs(s.media) {
         next_places.push(std.path.join(s.media, name.clone()))
         next_labels.push(if s.english { "USB drive · ${name}" } else { "Unidad de USB · ${name}" })
+        next_kinds.push(7u8)
     }
     for name in phone_dirs(net_root.clone()) {
         next_places.push(std.path.join(net_root.clone(), name.clone()))
         next_labels.push(phone_label(name, s.english))
+        next_kinds.push(7u8)
     }
-    for j in (n - 2u64)..n {
-        next_places.push(s.places[j].clone())
-        next_labels.push(s.labels[j].clone())
+    for j in 0..s.places.len() {
+        let k = place_kind(s, j)
+        if k >= 8u8 && j < s.labels.len() {
+            next_places.push(s.places[j].clone())
+            next_labels.push(s.labels[j].clone())
+            next_kinds.push(k)
+        }
     }
     s.places = move next_places
     s.labels = move next_labels
+    s.place_kinds = move next_kinds
 }
 
 fn init(mut s: State, home: str) needs { std.sys.Fs } {

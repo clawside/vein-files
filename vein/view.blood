@@ -209,7 +209,7 @@ fn tool_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, move msg: M
     }
 }
 
-fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
+fn browser(app: App, s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
     let muted = v.style(ui.Style { color: .Some(ink(p.muted)) })
     let ghost = v.style(ui.Style { radius: 4.0, color: .Some(ink(p.muted)), bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), hover_color: .Some(ink(p.fg)), pressed_bg: .Some(ink(p.active)), pad: ui.Insets.xy(10.0, 7.0), animate: true, transition: .Curve(ui.motion.SWIFT.enter), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
     let rail = v.style(ui.Style { bg: .Some(ink(p.panel)), pad: ui.Insets.xy(12.0, 16.0) })
@@ -233,14 +233,17 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                         v.text_box("section", txt(s.english, "Lugares", "Places"), .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) }))
                     }
                     for j in 0..s.places.len() {
-                        if j == 2 || j == 7 || j == s.places.len() - 1u64 {
+                        let pkind = place_kind(s, j)
+                        let prev_kind = if j > 0u64 { place_kind(s, j - 1u64) } else { 255u8 }
+                        let sep = pkind == 2u8 || pkind == 9u8 || (pkind == 7u8 && prev_kind < 7u8) || (pkind == 8u8 && prev_kind != 7u8 && prev_kind < 8u8)
+                        if sep {
                             v.col("gap${j}", ui.Box { h: .Fixed(17.0), justify: .Center }) { mut v =>
                                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                             }
                         }
                         let current = s.places[j] == s.path
                         let label = if j < s.labels.len() { s.labels[j].clone() } else { s.places[j].clone() }
-                        let icon = if j == s.places.len() - 2u64 { 8u64 } else if j == s.places.len() - 1u64 { 9u64 } else if j >= 7u64 { 7u64 } else { j }
+                        let icon = if pkind <= 6u8 { pkind.to_u64() } else if pkind == 7u8 { 7u64 } else if pkind == 8u8 { 8u64 } else { 9u64 }
                         let st = v.style(ui.Style { bg: .Some(if current { ink(p.active) } else { ui.Color.clear() }), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
                         let vein = v.style(ui.Style { bg: .Some(if current { ink(p.accent) } else { ui.Color.clear() }), radius: 1.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
                         let lbl_st = v.style(ui.Style { color: .Some(ink(if current { p.selected } else { p.muted })), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
@@ -253,7 +256,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                                 v.text_box("label", label, .Fill, .Hug, lbl_st)
                             }
                         }
-                        if j == s.places.len() - 2u64 {
+                        if pkind == 8u8 {
                             for k in 0..s.nets.len() {
                                 let nlabel = if k < s.net_labels.len() { s.net_labels[k].clone() } else { s.nets[k].clone() }
                                 let net_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
@@ -268,8 +271,27 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                                 }
                             }
                         }
-                        if j == s.places.len() - 1u64 {
+                        if pkind == 9u8 {
                             v.on_input(|move e| trash_place_context(move e))
+                        }
+                    }
+                    if s.bookmarks.len() > 0u64 {
+                        v.col("bm_wrap", ui.Box { gap: 2.0 }) { mut v =>
+                            v.col("bm_head", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                                v.text_box("bm_title", txt(s.english, "Marcadores", "Bookmarks"), .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) }))
+                            }
+                            for k in 0..s.bookmarks.len() {
+                                let bp = s.bookmarks[k].clone()
+                                let blabel = std.path.file_name(bp.clone()) ?? bp.clone()
+                                let bst = v.style(ui.Style { bg: .Some(if bp == s.path { ink(p.active) } else { ui.Color.clear() }), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), radius: 4.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                                v.row("bm${k}", ui.Box { style: bst, h: .Fixed(32.0), align: .Center }) { mut v =>
+                                    v.on_click(.Bookmark(k))
+                                    v.row("bminner${k}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+                                        symbol(mut v, 0, ink(if bp == s.path { p.fg } else { p.muted }))
+                                        v.text_box("bmlabel", blabel, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(if bp == s.path { p.selected } else { p.muted })), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) }))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -283,9 +305,18 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                 let addr_style = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.panel)), pressed_bg: .Some(ink(p.panel)), border: .Some(addr_line), hover_border: .Some(ink(p.muted)), pressed_border: .Some(ink(p.muted)), color: .Some(ink(p.fg)), caret_ink: .Some(ink(p.fg)), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), font: ui.Font.sized(12.5, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
                 let addr_spec = ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(12.5, ui.FACE_MEDIUM)), style: addr_style }
                 v.field("address", txt(s.english, "Barra de direcciones", "Address bar"), s.address, addr_spec, |move value| .Address(move value))
+                if v.width() > 780.0 {
+                    let search_style = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.panel)), pressed_bg: .Some(ink(p.panel)), border: .Some(addr_line), hover_border: .Some(ink(p.muted)), pressed_border: .Some(ink(p.muted)), color: .Some(ink(p.fg)), caret_ink: .Some(ink(p.fg)), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                    let search_spec = ui.FieldSpec { w: .Fixed(170.0), h: .Fixed(34.0), font: .Some(ui.Font.sized(12.0, ui.FACE_MEDIUM)), style: search_style }
+                    v.field("search", txt(s.english, "Buscar en subcarpetas", "Search subfolders"), s.search_text.clone(), search_spec, |move value| .Search(move value))
+                }
                 tool_button(mut v, "reload", 16, txt(s.english, "Recargar", "Reload"), .Refresh, p)
                 tool_button(mut v, "hidden", 17, if s.hidden { txt(s.english, "Ocultar", "Hide") } else { txt(s.english, "Ver ocultos", "Show hidden") }, .Hidden, p)
                 tool_button(mut v, "layout", if s.list { 19u64 } else { 18u64 }, if s.list { txt(s.english, "Iconos", "Icons") } else { txt(s.english, "Lista", "List") }, .Layout, p)
+                if external_root(app) != "" {
+                    let ej = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), border: .Some(ink(p.edge)), border_w: 1.0, radius: 6.0, color: .Some(ink(p.fg)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
+                    v.button_box("eject", txt(s.english, "Expulsar", "Eject"), .Hug, .Fixed(32.0), ej, .Action(27))
+                }
             }
             v.rect("toolbar_rule", ui.Box { h: .Fixed(1.0), style: rule })
             if s.notice != "" {
@@ -327,6 +358,14 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                                     }
                                 }
                             }
+                        })
+                        v.on_input(|move e| match e.kind {
+                            .Down { button: .Right, .. } => {
+                                let x = (e.rect.x + e.x).to_u32()
+                                let y = (e.rect.y + e.y).to_u32()
+                                .Send(.BlankMenu(x, y))
+                            },
+                            _ => .Pass,
                         })
                     }
                     v.on_input(|move e| match e.kind {
@@ -373,16 +412,20 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
     let vw = v.width()
     let vh = v.height()
     let english = s.english
-    let trash = s.trash != "" && s.path == s.trash
+    let in_trash = s.trash != "" && s.path == s.trash
     let blank = s.blank_menu
-    let arch = !blank && !trash && !s.directory && archive_name(s.selected)
-    let mountable = !blank && !trash && !s.directory && mount_name(s.selected)
-    let rows: f32 = if blank || trash { 2.0 } else { if s.directory { 4.0 } else { 5.0 } + if arch { 1.0 } else { 0.0 } + if mountable { 1.0 } else { 0.0 } }
-    let mw: f32 = 236.0
-    let title_bytes = if blank { 0u64 } else { s.selected.len() }
+    let blank_norm = blank && !in_trash
+    let trash_blank = blank && in_trash
+    let arch = !blank && !in_trash && !s.directory && archive_name(s.selected)
+    let mountable = !blank && !in_trash && !s.directory && mount_name(s.selected)
+    let extra = if arch { 1.0 } else { 0.0 } + if mountable { 1.0 } else { 0.0 }
+    let rows: f32 = if blank_norm { 8.0 } else if trash_blank { 2.0 } else if in_trash { 2.0 } else { (if s.directory { 4.0 } else { 5.0 }) + extra + 4.0 }
+    let mw: f32 = if blank_norm { 252.0 } else { 236.0 }
+    let title_bytes = if blank { 0u64 } else if s.picked.len() > 1u64 { 16u64 } else { s.selected.len() }
     let title_lines = if title_bytes > 24u64 { (title_bytes + 23u64) / 24u64 } else { 1u64 }
     let title_extra = if title_lines > 1u64 { (title_lines - 1u64).to_f32() * 17.0 } else { 0.0 }
-    let mh: f32 = 52.0 + rows * 36.0 + 12.0 + title_extra
+    let sep_extra: f32 = if blank_norm || (!blank && !in_trash) { 26.0 } else { 0.0 }
+    let mh: f32 = 52.0 + rows * 36.0 + 12.0 + title_extra + sep_extra
     let left0 = if s.mx + mw + 8.0 > vw { vw - mw - 8.0 } else { s.mx }
     let left = if left0 < 8.0 { 8.0 } else { left0 }
     let top0 = if s.my + mh + 8.0 > vh { vh - mh - 8.0 } else { s.my }
@@ -413,13 +456,23 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                     transition: .Curve(ui.motion.SETTLE.enter)
                 })
                 v.col("ctx_panel", ui.Box { w: .Fixed(mw), style: panel, gap: 2.0 }) { mut v =>
-                    let title = if blank { txt(english, "Papelera", "Trash") } else { entry_display(s, s.selected) }
+                    let title = if blank_norm { txt(english, "Acciones", "Actions") } else if trash_blank { txt(english, "Papelera", "Trash") } else if s.picked.len() > 1u64 { txt(english, "${s.picked.len()} elementos", "${s.picked.len()} items") } else { entry_display(s, s.selected) }
                     v.text_box("ctx_title", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)) }))
                     menu_sep(mut v, "ctx_sep0", p)
-                    if blank {
+                    if blank_norm {
+                        menu_item(mut v, "ctx_newdir", txt(english, "Nueva carpeta", "New folder"), .Action(24), p)
+                        menu_item(mut v, "ctx_newfile", txt(english, "Nuevo archivo", "New file"), .Action(25), p)
+                        menu_item(mut v, "ctx_paste", txt(english, "Pegar", "Paste"), .Action(22), p)
+                        menu_item(mut v, "ctx_bookmark", txt(english, "Añadir marcador", "Add bookmark"), .Action(28), p)
+                        menu_sep(mut v, "ctx_sep_sort", p)
+                        menu_item(mut v, "ctx_sort_name", txt(english, "Ordenar por nombre", "Sort by name"), .Sort(0u8), p)
+                        menu_item(mut v, "ctx_sort_size", txt(english, "Ordenar por tamaño", "Sort by size"), .Sort(1u8), p)
+                        menu_item(mut v, "ctx_sort_type", txt(english, "Ordenar por tipo", "Sort by type"), .Sort(2u8), p)
+                        menu_item(mut v, "ctx_sort_date", txt(english, "Ordenar por fecha", "Sort by date"), .Sort(3u8), p)
+                    } else if trash_blank {
                         menu_item(mut v, "ctx_empty", txt(english, "Vaciar papelera", "Empty Trash"), .Action(9), p)
                         menu_item(mut v, "ctx_restore_all", txt(english, "Restaurar todo", "Restore all"), .Action(10), p)
-                    } else if trash {
+                    } else if in_trash {
                         menu_item(mut v, "ctx_restore", txt(english, "Recuperar", "Restore"), .Action(8), p)
                         menu_item(mut v, "ctx_delete", txt(english, "Eliminar definitivamente", "Delete permanently"), .Action(11), p)
                     } else {
@@ -431,13 +484,122 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                             let mount_label = if appimage_name(s.selected) { txt(english, "Inspeccionar", "Inspect") } else { txt(english, "Montar", "Mount") }
                             menu_item(mut v, "ctx_mount", mount_label, .Action(7), p)
                         }
+                        menu_sep(mut v, "ctx_sep_ops", p)
+                        menu_item(mut v, "ctx_copy", txt(english, "Copiar", "Copy"), .Action(20), p)
+                        menu_item(mut v, "ctx_cut", txt(english, "Cortar", "Cut"), .Action(21), p)
+                        menu_item(mut v, "ctx_duplicate", txt(english, "Duplicar", "Duplicate"), .Action(23), p)
                         menu_sep(mut v, "ctx_sep1", p)
                         menu_item(mut v, "ctx_rename", txt(english, "Renombrar", "Rename"), .Action(3), p)
                         menu_item(mut v, "ctx_trash", txt(english, "Papelera", "Move to Trash"), .Action(4), p)
+                        menu_item(mut v, "ctx_props", txt(english, "Propiedades", "Properties"), .Action(26), p)
                     }
                 }
             }
         }
+    }
+}
+
+fn modal_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, p: Palette, primary: bool) {
+    let bg = if primary { p.accent } else { p.panel }
+    let st = v.style(ui.Style {
+        bg: .Some(ink(bg))
+        hover_bg: .Some(ink(if primary { p.active } else { p.hover }))
+        pressed_bg: .Some(ink(p.hover))
+        border: .Some(ink(p.edge))
+        border_w: 1.0
+        radius: 6.0
+        color: .Some(ink(if primary { p.on_accent } else { p.fg }))
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        animate: true
+        transition: .Curve(ui.motion.SWIFT.enter)
+    })
+    v.button_box(key, label, .Hug, .Fixed(32.0), st, move msg)
+}
+
+fn modal_shell(mut v: ui.View<Msg>, s: State, p: Palette, title: str, width: f32, body: |mut ui.View<Msg>| -> ()) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(p.bg, 0.72)) })
+    v.stack("modal", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
+        v.col("modal_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style {
+                bg: .Some(ink(p.panel))
+                border: .Some(ink(p.edge))
+                border_w: 1.0
+                radius: 10.0
+                pad: ui.Insets.all(18.0)
+                shadow_blur: 28.0
+                shadow_dy: 8.0
+                shadow_alpha: 0.42
+                fade_enter: true
+                enter_dy: 6.0
+                animate: true
+                transition: .Curve(ui.motion.SETTLE.enter)
+            })
+            v.col("modal_panel", ui.Box { w: .Fixed(width), style: panel, gap: 12.0 }) { mut v =>
+                v.text_box("modal_title", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }))
+                body(mut v)
+            }
+        }
+    }
+}
+
+fn prompt_modal(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let english = s.english
+    let is_dir = s.dialog == 1u8
+    let title = if is_dir { txt(english, "Nueva carpeta", "New folder") } else { txt(english, "Nuevo archivo", "New file") }
+    let field_style = v.style(ui.Style { bg: .Some(ink(p.bg)), border: .Some(ink(p.edge)), hover_border: .Some(ink(p.muted)), pressed_border: .Some(ink(p.accent)), color: .Some(ink(p.fg)), caret_ink: .Some(ink(p.fg)), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
+    let msg: Msg = if is_dir { .Action(24) } else { .Action(25) }
+    let _ = msg
+    modal_shell(mut v, s, p, title, 420.0, |mut v| {
+        v.key(.Escape, ui.Mods {}, .PromptCancel)
+        let spec = ui.FieldSpec { w: .Fill, h: .Fixed(36.0), font: .Some(ui.Font.sized(12.5, ui.FACE_MEDIUM)), style: field_style }
+        v.field("prompt", title, s.dialog_text.clone(), spec, |move value| .PromptText(move value))
+        v.row("prompt_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            modal_button(mut v, "prompt_cancel", txt(english, "Cancelar", "Cancel"), .PromptCancel, p, false)
+            modal_button(mut v, "prompt_ok", txt(english, "Crear", "Create"), .PromptOk, p, true)
+        }
+    })
+}
+
+fn props_modal(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let english = s.english
+    modal_shell(mut v, s, p, s.props_title.clone(), 480.0, |mut v| {
+        v.key(.Escape, ui.Mods {}, .PropsClose)
+        v.text_box("props_body", s.props_text.clone(), .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+        v.row("props_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            modal_button(mut v, "props_close", txt(english, "Cerrar", "Close"), .PropsClose, p, true)
+        }
+    })
+}
+
+fn conflict_modal(mut v: ui.View<Msg>, s: State, p: Palette) {
+    let english = s.english
+    let title = txt(english, "El destino ya existe", "Destination already exists")
+    modal_shell(mut v, s, p, title, 560.0, |mut v| {
+        v.key(.Escape, ui.Mods {}, .ConflictChoice(3u8))
+        v.text_box("conflict_body", s.conflict_text.clone(), .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) }))
+        v.row("conflict_actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            modal_button(mut v, "conflict_cancel", txt(english, "Cancelar", "Cancel"), .ConflictChoice(3u8), p, false)
+            modal_button(mut v, "conflict_skip", txt(english, "Omitir", "Skip"), .ConflictChoice(1u8), p, false)
+            modal_button(mut v, "conflict_keep", txt(english, "Conservar ambos", "Keep both"), .ConflictChoice(2u8), p, false)
+            modal_button(mut v, "conflict_replace", txt(english, "Reemplazar", "Replace"), .ConflictChoice(0u8), p, true)
+        }
+    })
+}
+
+fn op_banner(mut v: ui.View<Msg>, app: App, p: Palette) {
+    let ai = if app.active < app.tabs.len() { app.active } else { 0u64 }
+    let english = if app.tabs.len() > 0u64 { app.tabs[ai].english } else { false }
+    let pct: u64 = if app.op_total > 0u64 { (app.op_done * 100u64) / app.op_total } else { 0u64 }
+    if pct > 100u64 { }
+    let mb = app.op_speed / 1_048_576u64
+    let eta = app.op_eta
+    let sub_name = if app.op_sub != "" { std.path.file_name(app.op_sub.clone()) ?? app.op_sub.clone() } else { "" }
+    let st = v.style(ui.Style { bg: .Some(ink(p.panel)), border_w: 0.0 })
+    v.row("op_banner", ui.Box { h: .Fixed(34.0), pad: ui.Insets.xy(20.0, 0.0), gap: 12.0, align: .Center, style: st }) { mut v =>
+        let label = if app.op_cancelling { txt(english, "Cancelando…", "Cancelling…") } else { app.op_label.clone() }
+        v.text_box("op_label", "${label} · ${sub_name}", .Fill, .Hug, v.style(ui.Style { color: .Some(ink(p.fg)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) }))
+        v.text_box("op_stats", "${pct}% · ${mb} MB/s · ${eta}s", .Hug, .Hug, v.style(ui.Style { color: .Some(ink(p.muted)), font: ui.Font.sized(11.0, ui.FACE_MEDIUM) }))
+        modal_button(mut v, "op_cancel_btn", txt(english, "Cancelar", "Cancel"), .CancelOp, p, false)
     }
 }
 
@@ -461,6 +623,17 @@ fn draw(app: App, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods { cmd: true, shift: true }, .ZoomIn)
     v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomOut)
     v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomReset)
+    v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .Action(20))
+    v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods { cmd: true }, .Action(21))
+    v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { cmd: true }, .Action(22))
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .Action(23))
+    v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true, shift: true }, .Action(24))
+    v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true, opt: true }, .Action(25))
+    v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .Action(26))
+    v.key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, .Action(3))
+    v.key(ui.KeyIn.Delete, ui.Mods {}, .Action(4))
+    v.key(ui.KeyIn.Up, ui.Mods {}, .KeyMove(-1))
+    v.key(ui.KeyIn.Down, ui.Mods {}, .KeyMove(1))
     v.col("app", ui.Box { h: .Fill }) { mut v =>
         v.row("tabs", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, align: .Center,
             style: v.style(ui.Style { bg: .Some(ink(p.panel)) }) }) { mut v =>
@@ -477,8 +650,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 if i < n {
                     let path = app.tabs[i].path.clone()
                     let english = app.tabs[i].english
-                    let np = app.tabs[i].places.len()
-                    let rootp = if np >= 2u64 { app.tabs[i].places[np - 2u64].clone() } else { "" }
+                    let rootp = gvfs_root(app.tabs[i])
                     let name = tab_title(rootp, path, english, app.tabs[i].home.clone())
                     let active = ix == i
                     let bg = if active { ink(p.bg) } else { ink(p.panel) }
@@ -497,14 +669,23 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             v.button_box("add", "+", .Fixed(28.0), .Fixed(28.0), tabctl, .NewTab)
         }
         v.rect("tabs_rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(p.edge)) }) })
-        browser(app.tabs[ix], ix, mut v, p)
+        if app.op_active_req != 0u64 { op_banner(mut v, app, p) }
+        browser(app, app.tabs[ix], ix, mut v, p)
     }
     v.on_input(|move e| match e.kind {
         .Wheel { dy, .. } => if e.mods.cmd || e.mods.ctrl {
             if dy < 0.0 { .Send(.ZoomIn) } else if dy > 0.0 { .Send(.ZoomOut) } else { .Take }
         } else { .Pass },
+        .Down { button: .Right, .. } => {
+            let x = (e.rect.x + e.x).to_u32()
+            let y = (e.rect.y + e.y).to_u32()
+            .Send(.BlankMenu(x, y))
+        },
         _ => .Pass,
     })
     if app.tabs[ix].menu { context_menu(mut v, app.tabs[ix], p) }
+    if app.tabs[ix].conflict_open { conflict_modal(mut v, app.tabs[ix], p) }
+    else if app.tabs[ix].props_open { props_modal(mut v, app.tabs[ix], p) }
+    else if app.tabs[ix].dialog != 0u8 { prompt_modal(mut v, app.tabs[ix], p) }
     }
 }

@@ -1,9 +1,11 @@
 namespace vein
 
-@derive(Copy)
 struct WorkerJob {
     req_r: i32
     res_w: i32
+    cache_dir: str = ""
+    cache_files: u64 = 2048u64
+    cache_bytes: u64 = 67_108_864u64
 }
 
 struct WCancel {
@@ -13,6 +15,14 @@ struct WCancel {
 
 struct WState {
     cancels: Vec<WCancel> = []
+    tasks: Vec<str> = []
+    pending: Vec<u8> = []
+    start: u64 = 0u64
+    quit: bool = false
+    cache_dir: str = ""
+    cache_files: u64 = 2048u64
+    cache_bytes: u64 = 67_108_864u64
+    cache_writes: u64 = 0u64
 }
 
 fn b64(text: str) -> str {
@@ -33,13 +43,34 @@ fn unb64_bytes(text: str) -> Vec<u8> {
     try { std.enc.base64_decode_vec(bytes.view_of(), .Standard)? } catch { std.Malformed { .. } => [] }
 }
 
+fn w_poll_wait(fd: i32, events: i16, timeout_ms: i32) -> i32 needs { std.os.Libc } {
+    let pfd: std.os.PollBatch = std.os.poll_batch(fd, events)
+    try { std.os.Libc.poll(mut pfd, std.ffi.CNfds.from_u64(1u64), timeout_ms)? } catch {
+        std.os.Errno { code } => if code == std.os.EINTR { 1i32 } else { 0i32 }
+    }
+}
+
+fn w_write_all(fd: i32, bytes: [u8]) -> bool needs { std.os.Libc } {
+    if fd < 0i32 { return false }
+    let pos = 0u64
+    while pos < bytes.len() {
+        let n: i64 = try { std.os.Libc.write(fd, bytes[pos..])? } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN || code == std.os.EINTR { -2i64 } else { -1i64 }
+        }
+        if n == -2i64 {
+            let _ = w_poll_wait(fd, std.os.POLLOUT, 20)
+            continue
+        }
+        if n <= 0i64 { return false }
+        pos += n.to_u64()
+    }
+    true
+}
+
 fn send_pipe_line(fd: i32, text: str) -> bool needs { std.os.Libc } {
     if fd < 0i32 { return false }
     let bytes = std.bytes.of_str(text)
-    try {
-        std.os.write_raw_all(fd, bytes.view_of())?
-        true
-    } catch { std.os.Errno { .. } => false }
+    w_write_all(fd, bytes.view_of())
 }
 
 fn w_tok(parts: Vec<str>, at: u64) -> str {
@@ -63,52 +94,405 @@ fn w_register_cancel(mut w: WState, tab: u64, gen: u64) {
     w.cancels.push(WCancel { tab, gen })
 }
 
-fn worker_list(res_w: i32, req: u64, tab: u64, gen: u64, hidden: bool, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
-    if w_cancelled(w, tab, gen) { return }
-    let entries = try { std.sys.Fs.list(path)? } catch {
+fn w_drop_task(mut w: WState, res_w: i32, line: str) needs { std.os.Libc } {
+    let parts = std.text.split(line, " ")
+    let cmd = w_tok(parts, 0u64)
+    let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+    let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+    let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+    if cmd == "THUMB" {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} queue_full\n")
+    } else if cmd == "LIST" {
+        let _ = send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen} queue_full\n")
+    } else if cmd == "PREVIEW" {
+        let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} queue_full\n")
+    }
+    let _ = w
+}
+
+fn w_accept_line(mut w: WState, res_w: i32, line: str) needs { std.os.Libc } {
+    let parts = std.text.split(line, " ")
+    let cmd = w_tok(parts, 0u64)
+    if cmd == "CANCEL" && parts.len() >= 3u64 {
+        w_register_cancel(mut w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64, std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64)
+        return
+    }
+    if cmd == "QUIT" {
+        w.quit = true
+        return
+    }
+    if cmd == "" { return }
+    if w.tasks.len() >= 64u64 {
+        w_drop_task(mut w, res_w, line)
+        return
+    }
+    w.tasks.push(line.clone())
+}
+
+fn w_ingest_reads(mut w: WState, req_r: i32, res_w: i32) -> bool needs { std.os.Libc } {
+    let chunk: [u8; 8192] = [0; 8192]
+    let eof = false
+    loop {
+        let n: i64 = try { std.os.Libc.read(req_r, mut chunk)? } catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN { -2i64 } else if code == std.os.EINTR { -3i64 } else { -1i64 }
+        }
+        if n == -2i64 { break }
+        if n == -3i64 { continue }
+        if n <= 0i64 {
+            eof = true
+            break
+        }
+        for i in 0..n.to_u64() { w.pending.push(chunk[i]) }
+        if w.pending.len() > 1_048_576u64 {
+            eof = true
+            break
+        }
+        loop {
+            let nl = w.start
+            while nl < w.pending.len() && w.pending[nl] != 10u8 { nl += 1u64 }
+            if nl >= w.pending.len() { break }
+            let line = std.text.from_utf8_lossy(w.pending[w.start..nl])
+            w.start = nl + 1u64
+            w_accept_line(mut w, res_w, line)
+            if w.quit { break }
+        }
+        if w.quit { break }
+        if w.start == w.pending.len() {
+            w.pending.clear()
+            w.start = 0u64
+        } else if w.start >= 65536u64 {
+            let rest: Vec<u8> = []
+            for i in w.start..w.pending.len() { rest.push(w.pending[i]) }
+            w.pending.clear()
+            for b in rest { w.pending.push(b) }
+            w.start = 0u64
+        }
+    }
+    eof || w.quit
+}
+
+struct WItem {
+    name: str = ""
+    kind: std.sys.FileKind = .Other
+    size: u64 = 0u64
+    mtime: i64 = 0i64
+}
+
+fn w_ext(name: str) -> str {
+    let parts = std.text.split(name, ".")
+    if parts.len() >= 2u64 { return std.text.lower(parts[parts.len() - 1u64].clone()) }
+    ""
+}
+
+fn entry_meta(p: str) -> (u64, i64) needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat(p)? } catch { std.sys.IoError { .. } => { return (0u64, 0i64) } }
+    (st.len, st.modified.ns)
+}
+
+fn sort_witems(mut items: Vec<WItem>, key: u8, desc: bool) {
+    items.sort_by(|a: WItem, b: WItem| -> std.Ordering {
+        let da = a.kind == .Dir
+        let db = b.kind == .Dir
+        if da != db {
+            if da { return std.Ordering.Less }
+            return std.Ordering.Greater
+        }
+        let ord = if key == 1u8 {
+            a.size.cmp(b.size).then(std.text.lower(a.name.clone()).cmp(std.text.lower(b.name.clone())))
+        } else if key == 2u8 {
+            w_ext(a.name.clone()).cmp(w_ext(b.name.clone())).then(std.text.lower(a.name.clone()).cmp(std.text.lower(b.name.clone())))
+        } else if key == 3u8 {
+            a.mtime.cmp(b.mtime).then(std.text.lower(a.name.clone()).cmp(std.text.lower(b.name.clone())))
+        } else {
+            std.text.lower(a.name.clone()).cmp(std.text.lower(b.name.clone()))
+        }
+        if desc {
+            if ord is .Less { return std.Ordering.Greater }
+            if ord is .Greater { return std.Ordering.Less }
+        }
+        ord
+    })
+}
+
+fn worker_list(res_w: i32, req_r: i32, req: u64, tab: u64, gen: u64, hidden: bool, sort_key: u8, sort_desc: bool, path: str, mut w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen} cancelled\n")
+        return
+    }
+    let entries = try { std.sys.Fs.list(path.clone())? } catch {
         std.sys.IoError { .. } => {
-            send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen}\n")
+            let _ = send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen} io\n")
             return
         }
     }
-    let total = entries.len()
-    for dirs in [true, false] {
-        for e in entries {
-            if hidden || !e.name.starts_with(".") {
-                if (e.kind == .Dir) == dirs {
-                    let kind = if e.kind == .Dir { "D" } else if e.kind == .Symlink { "L" } else if e.kind == .File { "F" } else { "O" }
-                    if !send_pipe_line(res_w, "ENTRY ${req} ${kind} ${b64(e.name)}\n") { return }
-                }
+    let items: Vec<WItem> = []
+    let need_meta = sort_key == 1u8 || sort_key == 3u8
+    let seen = 0u64
+    for e in entries {
+        seen += 1u64
+        if !hidden && e.name.starts_with(".") { continue }
+        let size = 0u64
+        let mtime = 0i64
+        if need_meta {
+            let (sz, mt) = entry_meta(std.path.join(path.clone(), e.name.clone()))
+            size = sz
+            mtime = mt
+        }
+        items.push(WItem { name: e.name.clone(), kind: e.kind, size, mtime })
+        if (seen & 63u64) == 0u64 {
+            if w_ingest_reads(mut w, req_r, res_w) || w.quit { return }
+            if w_cancelled(w, tab, gen) {
+                let _ = send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen} cancelled\n")
+                return
+            }
+        }
+    }
+    sort_witems(mut items, sort_key, sort_desc)
+    let total = items.len()
+    let sent = 0u64
+    for it in items {
+        let kind = if it.kind == .Dir { "D" } else if it.kind == .Symlink { "L" } else if it.kind == .File { "F" } else { "O" }
+        if !send_pipe_line(res_w, "ENTRY ${req} ${kind} ${b64(it.name.clone())}\n") { return }
+        sent += 1u64
+        if (sent & 31u64) == 0u64 {
+            if w_ingest_reads(mut w, req_r, res_w) || w.quit { return }
+            if w_cancelled(w, tab, gen) {
+                let _ = send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen} cancelled\n")
+                return
             }
         }
     }
     let _ = send_pipe_line(res_w, "LIST_END ${req} ${tab} ${gen} ${total}\n")
 }
 
-fn worker_thumb(res_w: i32, req: u64, tab: u64, gen: u64, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
-    if w_cancelled(w, tab, gen) { return }
+fn md5_hex(text: str) -> str {
+    let data = std.bytes.of_str(text)
+    let out: [u8; 16] = [0u8; 16]
+    std.crypto.md5_into(data.view_of(), mut out)
+    let digits: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let buf: Vec<u8> = []
+    for b in out {
+        let hi = ((b.to_u32() >> 4u32) & 15u32).to_u64()
+        let lo = (b.to_u32() & 15u32).to_u64()
+        buf.push(digits[hi])
+        buf.push(digits[lo])
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+fn uri_encode_path(path: str) -> str {
+    let src = std.bytes.of_str(path)
+    let hex: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8]
+    let out: Vec<u8> = []
+    for b in src {
+        let unreserved = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8 || b == 47u8
+        if unreserved {
+            out.push(b)
+        } else {
+            out.push(37u8)
+            out.push(hex[((b.to_u32() >> 4u32) & 15u32).to_u64()])
+            out.push(hex[(b.to_u32() & 15u32).to_u64()])
+        }
+    }
+    let rest = std.text.from_utf8_lossy(out.view_of())
+    "file://${rest}"
+}
+
+fn png_chunk(mut out: Vec<u8>, kind: str, data: [u8]) {
+    let n = data.len()
+    out.push(((n >> 24u64) & 255u64).to_u8())
+    out.push(((n >> 16u64) & 255u64).to_u8())
+    out.push(((n >> 8u64) & 255u64).to_u8())
+    out.push((n & 255u64).to_u8())
+    let kb = std.bytes.of_str(kind)
+    for b in kb { out.push(b) }
+    for b in data { out.push(b) }
+    let crc_data: Vec<u8> = []
+    for b in kb { crc_data.push(b) }
+    for b in data { crc_data.push(b) }
+    let crc = std.hash.crc32(crc_data.view_of())
+    out.push(((crc >> 24u32) & 255u32).to_u8())
+    out.push(((crc >> 16u32) & 255u32).to_u8())
+    out.push(((crc >> 8u32) & 255u32).to_u8())
+    out.push((crc & 255u32).to_u8())
+}
+
+fn add_png_text(uri: str, mtime: u64, base_png: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    // Copy everything before the 12-byte IEND chunk.
+    let end = if base_png.len() > 12u64 { base_png.len() - 12u64 } else { 0u64 }
+    for i in 0..end { out.push(base_png[i]) }
+    let ubytes: Vec<u8> = []
+    for b in std.bytes.of_str("Thumb::URI") { ubytes.push(b) }
+    ubytes.push(0u8)
+    for b in std.bytes.of_str(uri) { ubytes.push(b) }
+    png_chunk(mut out, "tEXt", ubytes.view_of())
+    let mtext = "${mtime}"
+    let mbytes: Vec<u8> = []
+    for b in std.bytes.of_str("Thumb::MTime") { mbytes.push(b) }
+    mbytes.push(0u8)
+    for b in std.bytes.of_str(mtext) { mbytes.push(b) }
+    png_chunk(mut out, "tEXt", mbytes.view_of())
+    png_chunk(mut out, "IEND", [])
+    out
+}
+
+fn png_has_text(png: [u8], key: str, want: str) -> bool {
+    if png.len() < 24u64 { return false }
+    let off = 8u64
+    let keybytes = std.bytes.of_str(key)
+    while off + 12u64 <= png.len() {
+        let len = (png[off].to_u64() << 24u64) | (png[off + 1u64].to_u64() << 16u64) | (png[off + 2u64].to_u64() << 8u64) | png[off + 3u64].to_u64()
+        let typ = off + 4u64
+        if typ + 4u64 + len > png.len() { break }
+        if png[typ] == 116u8 && png[typ + 1u64] == 69u8 && png[typ + 2u64] == 88u8 && png[typ + 3u64] == 116u8 {
+            let ds = typ + 4u64
+            let de = ds + len
+            let nul = ds
+            while nul < de && png[nul] != 0u8 { nul += 1u64 }
+            if nul - ds == keybytes.len() {
+                let mut_ok = true
+                for k in 0..keybytes.len() {
+                    if png[ds + k] != keybytes[k] { mut_ok = false }
+                }
+                if mut_ok {
+                    let vb = std.bytes.of_str(want)
+                    if de - (nul + 1u64) == vb.len() {
+                        let mut_eq = true
+                        for k in 0..vb.len() {
+                            if png[nul + 1u64 + k] != vb[k] { mut_eq = false }
+                        }
+                        if mut_eq { return true }
+                    }
+                }
+            }
+        }
+        off = typ + 4u64 + len + 4u64
+    }
+    false
+}
+
+fn prune_thumb_cache(cache_dir: str, max_files: u64, max_bytes: u64) needs { std.sys.Fs } {
+    if cache_dir == "" { return }
+    let entries = try { std.sys.Fs.list(cache_dir.clone())? } catch { std.sys.IoError { .. } => return }
+    let files: Vec<WCacheFile> = []
+    let total = 0u64
+    for e in entries {
+        if e.kind == .File && e.name.ends_with(".png") && !e.name.starts_with(".") {
+            let p = std.path.join(cache_dir.clone(), e.name.clone())
+            let st = try { std.sys.Fs.stat(p.clone())? } catch { std.sys.IoError { .. } => continue }
+            files.push(WCacheFile { path: p, size: st.len, mtime: st.modified.ns })
+            total += st.len
+        }
+    }
+    if files.len() <= max_files && total <= max_bytes { return }
+    files.sort_by(|a: WCacheFile, b: WCacheFile| -> std.Ordering { a.mtime.cmp(b.mtime) })
+    let count = files.len()
+    let removed = 0u64
+    let cur_bytes = total
+    for f in files {
+        if total <= 0u64 { break }
+        if files.len() - removed <= max_files && cur_bytes <= max_bytes { break }
+        let _ = try { std.sys.Fs.remove(f.path.clone())?; true } catch { std.sys.IoError { .. } => false }
+        removed += 1u64
+        if cur_bytes >= f.size { cur_bytes -= f.size } else { cur_bytes = 0u64 }
+    }
+    let _ = count
+}
+
+struct WCacheFile {
+    path: str = ""
+    size: u64 = 0u64
+    mtime: i64 = 0i64
+}
+
+fn thumb_cache_file(cache_dir: str, path: str) -> (str, str) {
+    if cache_dir == "" { return ("", "") }
+    let uri = uri_encode_path(path)
+    let key = md5_hex(uri.clone())
+    (std.path.join(cache_dir.clone(), "${key}.png"), uri)
+}
+
+fn read_cached_thumb(cache_dir: str, path: str, mtime: i64, size: u64) -> Option<image.Image> needs { std.sys.Fs } {
+    if cache_dir == "" { return .None }
+    let (cp, uri) = thumb_cache_file(cache_dir, path)
+    if cp == "" { return .None }
+    let bytes = try { std.sys.Fs.read(cp.clone())? } catch { std.sys.IoError { .. } => return .None }
+    let raw = bytes.view_of()
+    if raw.len() < 24u64 { return .None }
+    let secs = mtime / 1_000_000_000i64
+    if !png_has_text(raw, "Thumb::URI", uri) || !png_has_text(raw, "Thumb::MTime", "${secs}") { return .None }
+    let caps = image.Caps { max_pixels: 24_000_000u64, max_chunks: 4096u64 }
+    let copy: Vec<u8> = []
+    for b in raw { copy.push(b) }
+    let img = try { image.decode(copy.view_of(), caps)? } catch { _ => return .None }
+    if img.w == 0u32 || img.h == 0u32 { return .None }
+    let _ = size
+    .Some(img)
+}
+
+fn write_thumb_cache(mut w: WState, path: str, mtime: i64, img: image.Image) needs { std.sys.Fs } {
+    if w.cache_dir == "" { return }
+    let (cp, uri) = thumb_cache_file(w.cache_dir.clone(), path)
+    if cp == "" { return }
+    let base = try { image.png_encode(img)? } catch { _ => return }
+    let secs = (mtime / 1_000_000_000i64).to_u64()
+    let with_meta = add_png_text(uri, secs, base.view_of())
+    let tmp = "${cp}.${w.cache_writes}.tmp"
+    let wrote = try { std.sys.Fs.write(tmp.clone(), with_meta)?; true } catch { std.sys.IoError { .. } => false }
+    if wrote {
+        let _ = try { std.sys.Fs.rename(tmp.clone(), cp.clone())?; true } catch { std.sys.IoError { .. } => { let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { _ => false }; false } }
+        w.cache_writes += 1u64
+        if (w.cache_writes % 16u64) == 1u64 {
+            prune_thumb_cache(w.cache_dir.clone(), w.cache_files, w.cache_bytes)
+        }
+    }
+}
+
+fn worker_thumb(res_w: i32, req_r: i32, req: u64, tab: u64, gen: u64, path: str, mut w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} cancelled\n")
+        return
+    }
+    let st = try { std.sys.Fs.stat(path.clone())? } catch { std.sys.IoError { .. } => {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} stat\n")
+        return
+    } }
+    if read_cached_thumb(w.cache_dir.clone(), path.clone(), st.modified.ns, st.len) is .Some(cimg) {
+        let enc = std.enc.base64_str(cimg.pixels.view_of(), .Standard)
+        let _ = send_pipe_line(res_w, "THUMB_OK ${req} ${tab} ${gen} ${cimg.w} ${cimg.h} ${st.modified.ns} ${st.len} ${enc}\n")
+        return
+    }
     let bytes = try { std.sys.Fs.read_regular_bounded(path.clone(), 32u64 * 1024u64 * 1024u64)? } catch {
         std.sys.IoError { .. } => {
-            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} read\n")
             return
         }
     }
+    let _ = w_ingest_reads(mut w, req_r, res_w)
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} cancelled\n")
+        return
+    }
     let raw = bytes.view_of()
     if raw.len() == 0u64 {
-        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} empty\n")
         return
     }
     let caps = image.Caps { max_pixels: 24_000_000u64, max_chunks: 4096u64 }
     let src = try { image.decode(raw, caps)? } catch {
         _ => {
-            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} decode\n")
             return
         }
     }
     let sw = src.w.to_f32()
     let sh = src.h.to_f32()
     if sw <= 0.0 || sh <= 0.0 {
-        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} decode\n")
         return
     }
     let scale = std.num.min<f32>(66.0 / sw, 50.0 / sh)
@@ -116,23 +500,30 @@ fn worker_thumb(res_w: i32, req: u64, tab: u64, gen: u64, path: str, w: WState) 
     let oh = std.num.max<u32>(1u32, (sh * scale).to_u32())
     let resized = try { image.resize(src, ow, oh)? } catch {
         _ => {
-            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} resize\n")
             return
         }
+    }
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen} cancelled\n")
+        return
     }
     let pix = resized.pixels
-    let st = try { std.sys.Fs.stat(path)? } catch {
-        std.sys.IoError { .. } => {
-            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
-            return
-        }
-    }
     let enc = std.enc.base64_str(pix.view_of(), .Standard)
-    let _ = send_pipe_line(res_w, "THUMB_OK ${req} ${tab} ${gen} ${ow} ${oh} ${st.modified.ns} ${st.len} ${enc}\n")
+    let clone_px: Vec<u8> = []
+    for b in pix { clone_px.push(b) }
+    let cache_img = image.Image { w: resized.w, h: resized.h, pixels: move clone_px }
+    write_thumb_cache(mut w, path.clone(), st.modified.ns, cache_img)
+    let _ = send_pipe_line(res_w, "THUMB_OK ${req} ${tab} ${gen} ${resized.w} ${resized.h} ${st.modified.ns} ${st.len} ${enc}\n")
 }
 
-fn worker_preview(res_w: i32, req: u64, tab: u64, gen: u64, mode: str, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
-    if w_cancelled(w, tab, gen) { return }
+fn worker_preview(res_w: i32, req_r: i32, req: u64, tab: u64, gen: u64, mode: str, path: str, mut w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} cancelled\n")
+        return
+    }
     if mode == "I" {
         let bytes = try { std.sys.Fs.read_regular_bounded(path.clone(), 32u64 * 1024u64 * 1024u64)? } catch {
             std.sys.IoError { .. } => {
@@ -167,6 +558,12 @@ fn worker_preview(res_w: i32, req: u64, tab: u64, gen: u64, mode: str, path: str
                 return
             }
         }
+        let _ = w_ingest_reads(mut w, req_r, res_w)
+        if w.quit { return }
+        if w_cancelled(w, tab, gen) {
+            let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} cancelled\n")
+            return
+        }
         let pix = resized.pixels
         let enc = std.enc.base64_str(pix.view_of(), .Standard)
         let _ = send_pipe_line(res_w, "PV_IMG ${req} ${tab} ${gen} ${ow} ${oh} ${src.w} ${src.h} ${enc}\n")
@@ -191,7 +588,105 @@ fn helper_path() -> str needs { std.sys.Fs } {
     std.path.join(base, "vein_actions.py")
 }
 
-fn worker_net(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+struct WSearchDir {
+    path: str = ""
+    depth: u64 = 0u64
+}
+
+fn worker_search(res_w: i32, req_r: i32, req: u64, tab: u64, gen: u64, query: str, root: str, mut w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w.quit { return }
+    if w_cancelled(w, tab, gen) {
+        let _ = send_pipe_line(res_w, "SEARCH_END ${req} ${tab} ${gen} 0 1\n")
+        return
+    }
+    let needle = std.text.lower(query.clone())
+    let prefix = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    let stack: Vec<WSearchDir> = [WSearchDir { path: root.clone(), depth: 1u64 }]
+    let count = 0u64
+    let checked = 0u64
+    while stack.len() > 0u64 {
+        let cur = stack.pop() ?? WSearchDir {}
+        let entries = try { std.sys.Fs.list(cur.path.clone())? } catch { std.sys.IoError { .. } => [] }
+        for e in entries {
+            checked += 1u64
+            if (checked & 31u64) == 0u64 {
+                if w_ingest_reads(mut w, req_r, res_w) || w.quit { return }
+                if w_cancelled(w, tab, gen) {
+                    let _ = send_pipe_line(res_w, "SEARCH_END ${req} ${tab} ${gen} ${count} 1\n")
+                    return
+                }
+            }
+            if e.name.starts_with(".") { continue }
+            let full = std.path.join(cur.path.clone(), e.name.clone())
+            let low = std.text.lower(e.name.clone())
+            if std.text.contains(low, needle.clone()) {
+                count += 1u64
+                let k = if e.kind == .Dir { "D" } else if e.kind == .Symlink { "L" } else if e.kind == .File { "F" } else { "O" }
+                let shown = std.text.strip_prefix(full.clone(), prefix.clone()) ?? e.name.clone()
+                if !send_pipe_line(res_w, "SEARCH_HIT ${req} ${tab} ${gen} ${k} ${b64(shown)} ${b64(full)}\n") { return }
+                if count >= 500u64 { break }
+            }
+            if e.kind == .Dir && cur.depth < 8u64 {
+                stack.push(WSearchDir { path: full.clone(), depth: cur.depth + 1u64 })
+            }
+        }
+        if count >= 500u64 { break }
+    }
+    let _ = send_pipe_line(res_w, "SEARCH_END ${req} ${tab} ${gen} ${count} 0\n")
+}
+
+fn worker_execute(mut w: WState, req_r: i32, res_w: i32, line: str) needs { std.sys.Fs, std.os.Libc } {
+    let parts = std.text.split(line, " ")
+    let cmd = w_tok(parts, 0u64)
+    if cmd == "LIST" && parts.len() >= 8u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        let hidden = w_tok(parts, 4u64) == "1"
+        let sk = (std.num.parse_u64(w_tok(parts, 5u64)) ?? 0u64).to_u8()
+        let sd = w_tok(parts, 6u64) == "1"
+        worker_list(res_w, req_r, req, tab, gen, hidden, sk, sd, unb64(w_tok(parts, 7u64)), mut w)
+    } else if cmd == "THUMB" && parts.len() >= 5u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        worker_thumb(res_w, req_r, req, tab, gen, unb64(w_tok(parts, 4u64)), mut w)
+    } else if cmd == "SEARCH" && parts.len() >= 6u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        worker_search(res_w, req_r, req, tab, gen, unb64(w_tok(parts, 4u64)), unb64(w_tok(parts, 5u64)), mut w)
+    } else if cmd == "PREVIEW" && parts.len() >= 6u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        worker_preview(res_w, req_r, req, tab, gen, w_tok(parts, 4u64), unb64(w_tok(parts, 5u64)), mut w)
+    }
+}
+
+fn worker_loop(req_r: i32, res_w: i32, cache_dir: str, cache_files: u64, cache_bytes: u64) needs { std.sys.Fs, std.os.Libc } {
+    let w = WState { cache_dir: cache_dir.clone(), cache_files, cache_bytes }
+    prune_thumb_cache(cache_dir.clone(), cache_files, cache_bytes)
+    loop {
+        if w.quit { break }
+        if w_ingest_reads(mut w, req_r, res_w) { break }
+        if w.tasks.len() > 0u64 {
+            let line = w.tasks.remove(0u64) ?? ""
+            worker_execute(mut w, req_r, res_w, line)
+            continue
+        }
+        let _ = w_poll_wait(req_r, std.os.POLLIN, 100)
+    }
+}
+
+fn worker_main(move job: WorkerJob) -> () needs { std.sys.Fs, std.os.Libc } {
+    if job.cache_dir != "" { let _ = try { std.sys.Fs.make_dir_all(job.cache_dir.clone())?; true } catch { std.sys.IoError { .. } => false } }
+    let _ = try { std.os.fcntl_nonblocking(job.req_r, true)?; std.os.fcntl_nonblocking(job.res_w, true)?; true } catch { std.os.Errno { .. } => false }
+    worker_loop(job.req_r, job.res_w, job.cache_dir.clone(), job.cache_files, job.cache_bytes)
+    std.sys.close_raw(job.res_w)
+}
+
+fn svc_net(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let helper = helper_path()
     if helper == "" {
         let _ = send_pipe_line(res_w, "NET ${req} \n")
@@ -201,6 +696,7 @@ fn worker_net(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.
     std.sys.arg(mut cmd, "-I")
     std.sys.arg(mut cmd, helper)
     std.sys.arg(mut cmd, "net-list")
+    std.sys.timeout(mut cmd, (std.time.seconds(8i64)).ns.to_u64())
     let output = try { std.sys.Process.run_status(cmd)? } catch {
         std.sys.IoError { .. } => {
             let _ = send_pipe_line(res_w, "NET ${req} \n")
@@ -211,69 +707,150 @@ fn worker_net(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.
     let _ = send_pipe_line(res_w, "NET ${req} ${b64(text)}\n")
 }
 
-fn worker_boot(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let ok = usb_mount()
+fn svc_boot(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let helper = helper_path()
+    let ok = if helper == "" { false } else {
+        let cmd = std.sys.command("/usr/bin/python3")
+        std.sys.arg(mut cmd, "-I")
+        std.sys.arg(mut cmd, helper)
+        std.sys.arg(mut cmd, "usb-mount")
+        std.sys.timeout(mut cmd, (std.time.seconds(8i64)).ns.to_u64())
+        let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" } }
+        out.status is std.sys.Exit.Code { code: 0 }
+    }
     let _ = send_pipe_line(res_w, "BOOT_USB ${req} ${if ok { 1u64 } else { 0u64 }}\n")
 }
 
-fn worker_request(mut w: WState, res_w: i32, line: str) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let parts = std.text.split(line, " ")
-    let cmd = w_tok(parts, 0u64)
-    if cmd == "CANCEL" && parts.len() >= 3u64 {
-        w_register_cancel(mut w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64, std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64)
-    } else if cmd == "LIST" && parts.len() >= 6u64 {
-        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
-        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
-        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
-        let hidden = w_tok(parts, 4u64) == "1"
-        worker_list(res_w, req, tab, gen, hidden, unb64(w_tok(parts, 5u64)), w)
-    } else if cmd == "THUMB" && parts.len() >= 5u64 {
-        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
-        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
-        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
-        worker_thumb(res_w, req, tab, gen, unb64(w_tok(parts, 4u64)), w)
-    } else if cmd == "PREVIEW" && parts.len() >= 6u64 {
-        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
-        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
-        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
-        worker_preview(res_w, req, tab, gen, w_tok(parts, 4u64), unb64(w_tok(parts, 5u64)), w)
-    } else if cmd == "NET" && parts.len() >= 2u64 {
-        worker_net(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
-    } else if cmd == "BOOT" && parts.len() >= 2u64 {
-        worker_boot(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
-    }
+fn action_op(code: u64) -> str {
+    if code == 0u64 { "open" } else if code == 1u64 { "choose" } else if code == 2u64 { "edit" } else if code == 3u64 { "rename" } else if code == 4u64 { "trash" } else if code == 6u64 { "extract" } else if code == 7u64 { "mount" } else if code == 8u64 { "restore" } else if code == 9u64 { "empty-trash" } else if code == 10u64 { "restore-all" } else if code == 11u64 { "delete" } else { "" }
 }
 
-fn worker_loop(req_r: i32, res_w: i32) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn svc_op(res_w: i32, parts: Vec<str>, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let op = w_tok(parts.clone(), 2u64)
+    let conflict = w_tok(parts.clone(), 5u64)
+    let prog = unb64(w_tok(parts.clone(), 6u64))
+    let cancel = unb64(w_tok(parts.clone(), 7u64))
+    let arg1 = unb64(w_tok(parts.clone(), 8u64))
+    let helper = helper_path()
+    let status = 1u64
+    let out_text = ""
+    let _ = send_pipe_line(res_w, "OP_START ${req}\n")
+    if helper != "" {
+        let cmd = std.sys.command("/usr/bin/python3")
+        std.sys.arg(mut cmd, "-I")
+        std.sys.arg(mut cmd, helper)
+        std.sys.arg(mut cmd, op.clone())
+        if op == "copy" || op == "move" {
+            if conflict != "" && conflict != "none" {
+                std.sys.arg(mut cmd, "--conflict=${conflict}")
+            }
+            let i = 9u64
+            while i < parts.len() {
+                std.sys.arg(mut cmd, unb64(w_tok(parts.clone(), i)))
+                i += 1u64
+            }
+            std.sys.arg(mut cmd, arg1.clone())
+        } else if op == "mkdir" || op == "touch" {
+            std.sys.arg(mut cmd, arg1.clone())
+            std.sys.arg(mut cmd, unb64(w_tok(parts.clone(), 9u64)))
+        } else {
+            std.sys.arg(mut cmd, arg1.clone())
+        }
+        if prog != "" && cancel != "" {
+            cmd.env = .Some(["VEIN_PROGRESS_FILE=${prog}", "VEIN_CANCEL_FILE=${cancel}"])
+        }
+        let output = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" } }
+        let st = if output.status is std.sys.Exit.Code { code: 0 } { 0u64 } else if output.status is std.sys.Exit.Code { code: 2 } { 2u64 } else if output.status is std.sys.Exit.Code { code: 4 } { 4u64 } else { 1u64 }
+        let include = if op == "properties" || st == 4u64 { output.stdout.clone() } else { "" }
+        let _ = send_pipe_line(res_w, "OP_DONE ${req} ${st} ${b64(include)} ${b64(output.stderr.clone())}\n")
+        return
+    }
+    let _ = send_pipe_line(res_w, "OP_DONE ${req} ${status} ${b64(out_text)} ${b64("")}\n")
+}
+
+fn svc_action(res_w: i32, req: u64, code: u64, tabid: u64, path: str) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let op = action_op(code)
+    let helper = helper_path()
+    let mut_status = 1u64
+    if op != "" && helper != "" {
+        let cmd = std.sys.command("/usr/bin/python3")
+        std.sys.arg(mut cmd, "-I")
+        std.sys.arg(mut cmd, helper)
+        std.sys.arg(mut cmd, op)
+        std.sys.arg(mut cmd, path)
+        let output = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" } }
+        if output.status is std.sys.Exit.Code { code: 0 } {
+            mut_status = 0u64
+        } else if output.status is std.sys.Exit.Code { code: 2 } {
+            mut_status = 2u64
+        }
+    }
+    let _ = send_pipe_line(res_w, "ACTION_DONE ${req} ${tabid} ${code} ${mut_status}\n")
+}
+
+fn svc_mount(res_w: i32, req: u64, uri: str) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let helper = helper_path()
+    let ok = if helper == "" { false } else {
+        let cmd = std.sys.command("/usr/bin/python3")
+        std.sys.arg(mut cmd, "-I")
+        std.sys.arg(mut cmd, helper)
+        std.sys.arg(mut cmd, "network")
+        std.sys.arg(mut cmd, uri)
+        let output = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Unknown, stdout: "", stderr: "" } }
+        output.status is std.sys.Exit.Code { code: 0 }
+    }
+    let _ = send_pipe_line(res_w, "MOUNT_DONE ${req} ${if ok { "1" } else { "0" }}\n")
+}
+
+fn svc_accept(res_w: i32, line: str) -> bool needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let parts = std.text.split(line, " ")
+    let cmd = w_tok(parts, 0u64)
+    if cmd == "QUIT" { return true }
+    if cmd == "NET" && parts.len() >= 2u64 {
+        svc_net(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
+    } else if cmd == "BOOT" && parts.len() >= 2u64 {
+        svc_boot(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
+    } else if cmd == "ACTION" && parts.len() >= 6u64 {
+        svc_action(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64, std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64, std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64, unb64(w_tok(parts, 5u64)))
+    } else if cmd == "MOUNT" && parts.len() >= 3u64 {
+        svc_mount(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64, unb64(w_tok(parts, 2u64)))
+    } else if cmd == "OP" && parts.len() >= 9u64 {
+        svc_op(res_w, parts.clone(), std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
+    }
+    false
+}
+
+fn svc_worker_loop(req_r: i32, res_w: i32) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
     let chunk: [u8; 8192] = [0; 8192]
     let pending: Vec<u8> = []
     let start: u64 = 0u64
-    let w = WState {}
     loop {
         let n: u64 = try { std.sys.read_raw(req_r, mut chunk)? } catch { std.os.Errno { .. } => 0u64 }
         if n == 0u64 { break }
         for i in 0..n { pending.push(chunk[i]) }
         loop {
-            let nl: u64 = start
+            let nl = start
             while nl < pending.len() && pending[nl] != 10u8 { nl += 1u64 }
             if nl >= pending.len() { break }
             let line = std.text.from_utf8_lossy(pending[start..nl])
-            worker_request(mut w, res_w, line)
             start = nl + 1u64
+            if svc_accept(res_w, line) { return }
         }
         if start == pending.len() {
             pending.clear()
-            start = 0u64
+            start = 0
         } else if start >= 65536u64 {
             let rest: Vec<u8> = []
             for i in start..pending.len() { rest.push(pending[i]) }
             pending.clear()
             for b in rest { pending.push(b) }
-            start = 0u64
+            start = 0
         }
     }
 }
 
-fn worker_main(move job: WorkerJob) -> () needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
-    worker_loop(job.req_r, job.res_w)
+fn svc_worker_main(move job: WorkerJob) -> () needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let _ = try { std.os.fcntl_nonblocking(job.res_w, true)?; true } catch { std.os.Errno { .. } => false }
+    svc_worker_loop(job.req_r, job.res_w)
+    std.sys.close_raw(job.res_w)
 }
