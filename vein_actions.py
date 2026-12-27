@@ -1,9 +1,12 @@
 """Diálogos de escritorio para Vein Files en Linux."""
 import ctypes
+import datetime
 import errno
+import grp
 import ipaddress
 import json
 import os
+import pwd
 import re
 import secrets
 import shutil
@@ -1609,6 +1612,1131 @@ def restore_all(path):
         notify(t("Elementos recuperados: %d" % restored, "Items restored: %d" % restored))
     return restored > 0
 
+# ---------------------------------------------------------------------------
+# Secure file-management, search and eject operations (headless CLI helpers).
+# ---------------------------------------------------------------------------
+CHUNK_SIZE = 1024 * 1024
+CONFLICT_POLICIES = ("overwrite", "rename", "skip", "ask")
+SEARCH_DEFAULT_LIMIT = 500
+NEW_OPS = ("copy", "move", "duplicate", "mkdir", "touch", "properties", "eject", "search")
+
+_DIR_FLAGS = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+              | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+
+
+class ConflictError(Exception):
+    """A destination already exists and the conflict policy did not allow it."""
+
+    def __init__(self, paths):
+        if isinstance(paths, str):
+            paths = [paths]
+        seen = []
+        for item in paths:
+            if item not in seen:
+                seen.append(item)
+        self.paths = seen
+        super().__init__(", ".join(seen))
+
+
+class CancelledError(Exception):
+    """The operation was cancelled through VEIN_CANCEL_FILE."""
+
+
+class _CrossDevice(Exception):
+    """Internal signal: rename failed with EXDEV/EOPNOTSUPP/ENOSYS."""
+
+
+def _emit(out, line):
+    stream = out if out is not None else sys.stdout
+    print(line, file=stream, flush=True)
+
+
+def _cancel_file():
+    value = os.environ.get("VEIN_CANCEL_FILE") or ""
+    return value or None
+
+
+def _check_cancel():
+    path = _cancel_file()
+    if path and os.path.lexists(path):
+        raise CancelledError(t("Operación cancelada.", "Operation cancelled."))
+
+
+def _arg_path(value, label):
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ValueError(t("La ruta de %s no es válida.", "The %s path is invalid.") % label)
+    return os.path.abspath(value)
+
+
+def _is_root_path(path):
+    return path.strip("/") == ""
+
+
+def _valid_name(name):
+    if (not isinstance(name, str) or not name or name in (".", "..")
+            or "/" in name or "\x00" in name):
+        raise ValueError(t("Escribe un nombre válido sin barras.",
+                           "Enter a valid name without slashes."))
+    return name
+
+
+def _lexists_at(dir_fd, name):
+    try:
+        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _remove_temp(dir_fd, name):
+    try:
+        _remove_entry_at(dir_fd, name)
+    except OSError:
+        pass
+
+
+def _stat_source(raw):
+    abs_src = _arg_path(raw, "origen")
+    if _is_root_path(abs_src):
+        raise ValueError(t("No se puede operar sobre la raíz del sistema.",
+                           "Refusing to operate on the filesystem root."))
+    parent = os.path.dirname(abs_src)
+    name = os.path.basename(abs_src)
+    if not name:
+        raise ValueError(t("La ruta de origen no es válida.", "The source path is invalid."))
+    try:
+        st = os.lstat(abs_src)
+    except OSError as exc:
+        raise ValueError(t("El origen ya no está disponible: %s", "The source is no longer available: %s") % raw) from exc
+    return abs_src, st, parent, os.path.realpath(parent), name
+
+
+def _open_source(abs_src):
+    parent = os.path.dirname(abs_src)
+    name = os.path.basename(abs_src)
+    try:
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
+    except OSError as exc:
+        raise ValueError(t("El origen ya no está disponible.", "The source is no longer available.")) from exc
+    try:
+        st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError as exc:
+        os.close(parent_fd)
+        raise ValueError(t("El origen ya no está disponible.", "The source is no longer available.")) from exc
+    return parent_fd, name, st, os.path.realpath(parent)
+
+
+def _resolve_dest_dir(path):
+    abs_dst = _arg_path(path, "destino")
+    try:
+        st = os.stat(abs_dst)
+    except OSError as exc:
+        raise ValueError(t("La carpeta de destino no está disponible.", "The destination folder is not available.")) from exc
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(t("El destino no es una carpeta.", "The destination is not a folder."))
+    real = os.path.realpath(abs_dst)
+    try:
+        fd = os.open(real, _DIR_FLAGS)
+    except OSError as exc:
+        raise ValueError(t("No se pudo abrir la carpeta de destino.", "Could not open the destination folder.")) from exc
+    return real, fd
+
+
+def _open_parent_dir(parent):
+    abs_parent = _arg_path(parent, "carpeta")
+    real = os.path.realpath(abs_parent)
+    try:
+        fd = os.open(real, _DIR_FLAGS)
+    except OSError as exc:
+        raise ValueError(t("La carpeta no está disponible.", "The folder is not available.")) from exc
+    return real, fd
+
+
+def _check_tree_target(src_st, src_parent_real, src_name, dst_dir_real, dest_name):
+    dest_path = os.path.join(dst_dir_real, dest_name)
+    src_path = os.path.join(src_parent_real, src_name)
+    if dest_path == src_path:
+        raise ValueError(t("El origen y el destino son la misma ruta.",
+                           "The source and destination are the same path."))
+    if stat.S_ISDIR(src_st.st_mode):
+        src_real = src_path
+        if dst_dir_real == src_real or _is_within(dst_dir_real, src_real):
+            raise ValueError(t("No se puede copiar o mover una carpeta dentro de sí misma.",
+                               "Refusing to copy or move a folder inside itself."))
+
+
+def _candidate_name(name, index, style):
+    base, ext = os.path.splitext(name)
+    if style == "copy":
+        suffix = " (copy)" if index == 1 else " (copy %d)" % index
+    else:
+        suffix = " (%d)" % index
+    if base:
+        return base + suffix + ext
+    return name + suffix
+
+
+def _unique_name_at(dir_fd, name, style):
+    index = 1 if style == "copy" else 2
+    for _ in range(100000):
+        candidate = _candidate_name(name, index, style)
+        if not _lexists_at(dir_fd, candidate):
+            return candidate
+        index += 1
+    raise ValueError(t("No se pudo encontrar un nombre libre.", "Could not find a free name."))
+
+
+def _measure_at(parent_fd, name):
+    _check_cancel()
+    st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    if stat.S_ISREG(st.st_mode):
+        return st.st_size
+    if stat.S_ISDIR(st.st_mode):
+        fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+        try:
+            total = 0
+            for child in sorted(os.listdir(fd)):
+                total += _measure_at(fd, child)
+            return total
+        finally:
+            os.close(fd)
+    return 0
+
+
+class _Progress:
+    def __init__(self, total, path, out):
+        self.total = total
+        self.done = 0
+        self.path = path
+        self.stream = out if out is not None else sys.stdout
+        self.last_emit = time.monotonic()
+        self.last_done = None
+        self.started = time.monotonic()
+        self.progress_file = os.environ.get("VEIN_PROGRESS_FILE") or ""
+        if total > 0:
+            self._emit()
+
+    def _write_status(self):
+        if not self.progress_file:
+            return
+        elapsed = max(0.001, time.monotonic() - self.started)
+        speed = int(self.done / elapsed)
+        remaining = max(0, self.total - self.done)
+        eta = int(remaining / speed) if speed > 0 else 0
+        payload = "%d\n%d\n%d\n%d\n%s\n" % (self.done, self.total, speed, eta, self.path)
+        tmp = self.progress_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+            os.replace(tmp, self.progress_file)
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def _emit(self):
+        _emit(self.stream, "PROGRESS %d %d %s" % (self.done, self.total, self.path))
+        self._write_status()
+        self.last_emit = time.monotonic()
+        self.last_done = self.done
+
+    def add(self, amount):
+        if amount <= 0:
+            return
+        self.done += amount
+        if self.done >= self.total or time.monotonic() - self.last_emit >= 0.15:
+            self._emit()
+
+    def finish(self):
+        if self.last_done != self.done:
+            self._emit()
+
+
+def _copy_node(src_fd, src_name, dst_fd, dst_name, progress):
+    _check_cancel()
+    st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+    mode = stat.S_IMODE(st.st_mode)
+    if stat.S_ISREG(st.st_mode):
+        in_fd = os.open(src_name, os.O_RDONLY | _NOFOLLOW | _CLOEXEC, dir_fd=src_fd)
+        try:
+            fst = os.fstat(in_fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise ValueError(t("El origen cambió durante la copia.", "The source changed during the copy."))
+            out_fd = os.open(dst_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC,
+                             0o600, dir_fd=dst_fd)
+            try:
+                while True:
+                    _check_cancel()
+                    chunk = os.read(in_fd, CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    _write_all(out_fd, chunk)
+                    progress.add(len(chunk))
+                try:
+                    os.utime(out_fd, ns=(st.st_atime_ns, st.st_mtime_ns))
+                except (OSError, NotImplementedError):
+                    pass
+                os.fchmod(out_fd, mode)
+            finally:
+                os.close(out_fd)
+        finally:
+            os.close(in_fd)
+    elif stat.S_ISLNK(st.st_mode):
+        target = os.readlink(src_name, dir_fd=src_fd)
+        os.symlink(target, dst_name, dir_fd=dst_fd)
+        try:
+            os.utime(dst_name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst_fd,
+                     follow_symlinks=False)
+        except (OSError, NotImplementedError):
+            pass
+    elif stat.S_ISDIR(st.st_mode):
+        os.mkdir(dst_name, 0o700, dir_fd=dst_fd)
+        src_child_fd = os.open(src_name, _DIR_FLAGS, dir_fd=src_fd)
+        try:
+            dst_child_fd = os.open(dst_name, _DIR_FLAGS, dir_fd=dst_fd)
+            try:
+                for child in sorted(os.listdir(src_child_fd)):
+                    _check_cancel()
+                    _copy_node(src_child_fd, child, dst_child_fd, child, progress)
+            finally:
+                os.close(dst_child_fd)
+        finally:
+            os.close(src_child_fd)
+        try:
+            os.utime(dst_name, ns=(st.st_atime_ns, st.st_mtime_ns), dir_fd=dst_fd,
+                     follow_symlinks=False)
+        except (OSError, NotImplementedError):
+            pass
+        try:
+            os.chmod(dst_name, mode, dir_fd=dst_fd)
+        except OSError:
+            pass
+    else:
+        raise ValueError(t("Tipo de archivo no soportado: %s", "Unsupported file type: %s") % src_name)
+
+
+def _verify_node(src_fd, src_name, dst_fd, dst_name):
+    _check_cancel()
+    src_st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+    dst_st = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
+    if stat.S_IFMT(src_st.st_mode) != stat.S_IFMT(dst_st.st_mode):
+        raise ValueError(t("La copia de verificación no coincide.", "The verification copy does not match."))
+    if stat.S_ISREG(src_st.st_mode):
+        if src_st.st_size != dst_st.st_size:
+            raise ValueError(t("El tamaño copiado no coincide con el origen.",
+                               "The copied size does not match the source."))
+    elif stat.S_ISLNK(src_st.st_mode):
+        if os.readlink(src_name, dir_fd=src_fd) != os.readlink(dst_name, dir_fd=dst_fd):
+            raise ValueError(t("El enlace copiado no coincide con el origen.",
+                               "The copied link does not match the source."))
+    elif stat.S_ISDIR(src_st.st_mode):
+        sfd = os.open(src_name, _DIR_FLAGS, dir_fd=src_fd)
+        try:
+            dfd = os.open(dst_name, _DIR_FLAGS, dir_fd=dst_fd)
+            try:
+                src_names = sorted(os.listdir(sfd))
+                dst_names = sorted(os.listdir(dfd))
+                if src_names != dst_names:
+                    raise ValueError(t("El contenido copiado no coincide con el origen.",
+                                       "The copied tree does not match the source."))
+                for child in src_names:
+                    _verify_node(sfd, child, dfd, child)
+            finally:
+                os.close(dfd)
+        finally:
+            os.close(sfd)
+    else:
+        raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
+
+
+def _copy_to_temp(src_fd, src_name, dst_fd, kind, progress):
+    for _ in range(16):
+        tmp = ".vein-%s-%s" % (kind, secrets.token_hex(8))
+        if _lexists_at(dst_fd, tmp):
+            continue
+        try:
+            _copy_node(src_fd, src_name, dst_fd, tmp, progress)
+        except FileExistsError:
+            continue
+        except Exception:
+            _remove_temp(dst_fd, tmp)
+            raise
+        return tmp
+    raise ValueError(t("No se pudo crear un archivo temporal seguro.",
+                       "Could not create a secure temporary file."))
+
+
+def _commit_overwrite(tmp, target, dst_fd):
+    try:
+        dst_st = os.stat(target, dir_fd=dst_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        try:
+            _renameat2(tmp, target, dst_fd, dst_fd)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EEXIST:
+                raise
+            dst_st = os.stat(target, dir_fd=dst_fd, follow_symlinks=False)
+    tmp_st = os.stat(tmp, dir_fd=dst_fd, follow_symlinks=False)
+    if not stat.S_ISDIR(dst_st.st_mode) and not stat.S_ISDIR(tmp_st.st_mode):
+        os.replace(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        return
+    backup = ".vein-backup-" + secrets.token_hex(8)
+    while _lexists_at(dst_fd, backup):
+        backup = ".vein-backup-" + secrets.token_hex(8)
+    os.rename(target, backup, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+    try:
+        os.rename(tmp, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+    except Exception:
+        try:
+            os.rename(backup, target, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+        except OSError:
+            pass
+        raise
+    _remove_temp(dst_fd, backup)
+
+
+def _commit_temp(dst_fd, dst_real, tmp, name, effective):
+    """Commit a copied temp entry under dst_fd. Returns final basename or None
+    when a `skip` race found an existing destination (temp is left in place)."""
+    if effective == "overwrite":
+        _commit_overwrite(tmp, name, dst_fd)
+        return name
+    if effective == "rename":
+        while True:
+            candidate = _unique_name_at(dst_fd, name, "rename")
+            try:
+                _renameat2(tmp, candidate, dst_fd, dst_fd)
+                return candidate
+            except OSError as exc:
+                if exc.errno == errno.EEXIST:
+                    continue
+                raise
+    if effective == "skip":
+        try:
+            _renameat2(tmp, name, dst_fd, dst_fd)
+            return name
+        except OSError as exc:
+            if exc.errno == errno.EEXIST:
+                return None
+            raise
+    try:
+        _renameat2(tmp, name, dst_fd, dst_fd)
+        return name
+    except OSError as exc:
+        if exc.errno == errno.EEXIST:
+            raise ConflictError([os.path.join(dst_real, name)]) from None
+        raise
+
+
+def _ask_replace(path, out):
+    try:
+        return bool(confirm(
+            t("El destino ya existe", "Destination already exists"),
+            t("¿Reemplazar %s?", "Replace %s?") % path,
+            t("Reemplazar", "Replace")))
+    except CancelledError:
+        raise
+    except Exception as exc:
+        raise CancelledError(t("No se pudo mostrar el diálogo de conflicto.",
+                               "Could not show the conflict dialog.")) from exc
+
+
+def _same_device(src_st, dst_fd):
+    return src_st.st_dev == os.fstat(dst_fd).st_dev
+
+
+def _preflight(sources, dst_real, dst_fd, conflict, kind, out):
+    if not sources:
+        raise ValueError(t("Indica al menos un origen.", "Provide at least one source."))
+    if conflict is not None and conflict not in CONFLICT_POLICIES:
+        raise ValueError(t("Política de conflicto no válida.", "Invalid conflict policy."))
+    items = []
+    conflicts = []
+    planned = set()
+    for raw in sources:
+        abs_src, st, _parent, parent_real, name = _stat_source(raw)
+        if kind in ("copy", "duplicate") and not (
+                stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            raise ValueError(t("Tipo de archivo no soportado: %s", "Unsupported file type: %s") % raw)
+        _check_tree_target(st, parent_real, name, dst_real, name)
+        target = os.path.join(dst_real, name)
+        exists = _lexists_at(dst_fd, name)
+        if kind == "move" and conflict == "overwrite" and exists:
+            target_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+            if (st.st_dev, st.st_ino) == (target_st.st_dev, target_st.st_ino):
+                raise ValueError(t("El origen y el destino son el mismo archivo.",
+                                   "The source and destination are the same file."))
+        if conflict is None:
+            effective = "noreplace"
+            if exists:
+                conflicts.append(target)
+        elif conflict == "skip":
+            effective = "skip"
+        elif conflict == "overwrite":
+            effective = "overwrite"
+        elif conflict == "rename":
+            effective = "rename"
+        else:  # ask
+            if exists:
+                effective = "overwrite" if _ask_replace(target, out) else "skip"
+            else:
+                effective = "noreplace"
+        if effective == "noreplace":
+            if name in planned:
+                conflicts.append(target)
+            planned.add(name)
+        items.append({"path": abs_src, "name": name, "parent_real": parent_real,
+                      "effective": effective, "target": target})
+    if conflicts:
+        raise ConflictError(conflicts)
+    return items
+
+
+def copy_paths(sources, dest_dir, conflict=None, out=None):
+    stream = out if out is not None else sys.stdout
+    _check_cancel()
+    dst_real, dst_fd = _resolve_dest_dir(dest_dir)
+    try:
+        items = _preflight(sources, dst_real, dst_fd, conflict, "copy", stream)
+        results = []
+        for item in items:
+            _check_cancel()
+            name = item["name"]
+            target = item["target"]
+            effective = item["effective"]
+            if effective == "skip" and _lexists_at(dst_fd, name):
+                _emit(stream, "SKIPPED " + target)
+                results.append(("skipped", target))
+                continue
+            src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
+            try:
+                _check_tree_target(src_st, src_parent_real, src_name, dst_real, name)
+                total = _measure_at(src_fd, src_name)
+                progress = _Progress(total, target, stream)
+                tmp = _copy_to_temp(src_fd, src_name, dst_fd, "copy", progress)
+                moved = False
+                try:
+                    progress.finish()
+                    _check_cancel()
+                    final_name = _commit_temp(dst_fd, dst_real, tmp, name, effective)
+                    if final_name is None:
+                        _remove_temp(dst_fd, tmp)
+                        tmp = None
+                        _emit(stream, "SKIPPED " + target)
+                        results.append(("skipped", target))
+                        continue
+                    tmp = None
+                    moved = True
+                    final_target = os.path.join(dst_real, final_name)
+                    _emit(stream, "COPIED " + final_target)
+                    results.append(("copied", final_target))
+                finally:
+                    if not moved and tmp is not None:
+                        _remove_temp(dst_fd, tmp)
+            finally:
+                os.close(src_fd)
+        return results
+    finally:
+        os.close(dst_fd)
+
+
+def _move_same_fs(src_fd, src_name, dst_fd, dst_real, name, effective):
+    """Rename within one filesystem. Returns final basename, None for a skip
+    race, or raises _CrossDevice so the caller can copy+verify+remove."""
+    target = os.path.join(dst_real, name)
+    if effective == "rename":
+        while True:
+            candidate = _unique_name_at(dst_fd, name, "rename")
+            try:
+                _renameat2(src_name, candidate, src_fd, dst_fd)
+                return candidate
+            except OSError as exc:
+                if exc.errno == errno.EEXIST:
+                    continue
+                if exc.errno in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise _CrossDevice() from None
+                raise
+    if effective == "skip":
+        if _lexists_at(dst_fd, name):
+            return None
+        try:
+            _renameat2(src_name, name, src_fd, dst_fd)
+            return name
+        except OSError as exc:
+            if exc.errno == errno.EEXIST:
+                return None
+            if exc.errno in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise _CrossDevice() from None
+            raise
+    if effective == "overwrite":
+        try:
+            dst_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            try:
+                _renameat2(src_name, name, src_fd, dst_fd)
+                return name
+            except OSError as exc:
+                if exc.errno == errno.EEXIST:
+                    dst_st = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+                elif exc.errno in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise _CrossDevice() from None
+                else:
+                    raise
+        src_st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+        try:
+            if not stat.S_ISDIR(dst_st.st_mode) and not stat.S_ISDIR(src_st.st_mode):
+                os.replace(src_name, name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+                return name
+            backup = ".vein-backup-" + secrets.token_hex(8)
+            while _lexists_at(dst_fd, backup):
+                backup = ".vein-backup-" + secrets.token_hex(8)
+            os.rename(name, backup, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+            try:
+                os.rename(src_name, name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+            except Exception:
+                try:
+                    os.rename(backup, name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                except OSError:
+                    pass
+                raise
+            _remove_temp(dst_fd, backup)
+            return name
+        except OSError as exc:
+            if exc.errno == errno.EXDEV:
+                raise _CrossDevice() from None
+            raise
+    try:
+        _renameat2(src_name, name, src_fd, dst_fd)
+        return name
+    except OSError as exc:
+        if exc.errno == errno.EEXIST:
+            raise ConflictError([target]) from None
+        if exc.errno in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+            raise _CrossDevice() from None
+        raise
+
+
+def _move_cross_fs(src_fd, src_name, dst_fd, dst_real, name, effective, target, stream):
+    if effective == "skip" and _lexists_at(dst_fd, name):
+        return None
+    total = _measure_at(src_fd, src_name)
+    progress = _Progress(total, target, stream)
+    tmp = _copy_to_temp(src_fd, src_name, dst_fd, "move", progress)
+    try:
+        _verify_node(src_fd, src_name, dst_fd, tmp)
+        _check_cancel()
+        progress.finish()
+        final_name = _commit_temp(dst_fd, dst_real, tmp, name, effective)
+        if final_name is None:
+            _remove_temp(dst_fd, tmp)
+            tmp = None
+            return None
+        tmp = None
+        try:
+            _remove_entry_at(src_fd, src_name)
+        except OSError as exc:
+            raise ValueError(t("La copia se completó en el destino, pero no se pudo eliminar el origen.",
+                               "The copy reached the destination, but the source could not be removed.")) from exc
+        return final_name
+    finally:
+        if tmp is not None:
+            _remove_temp(dst_fd, tmp)
+
+
+def move_paths(sources, dest_dir, conflict=None, out=None):
+    stream = out if out is not None else sys.stdout
+    _check_cancel()
+    dst_real, dst_fd = _resolve_dest_dir(dest_dir)
+    try:
+        items = _preflight(sources, dst_real, dst_fd, conflict, "move", stream)
+        results = []
+        for item in items:
+            _check_cancel()
+            name = item["name"]
+            target = item["target"]
+            effective = item["effective"]
+            if effective == "skip" and _lexists_at(dst_fd, name):
+                _emit(stream, "SKIPPED " + target)
+                results.append(("skipped", target))
+                continue
+            src_fd, src_name, src_st, src_parent_real = _open_source(item["path"])
+            try:
+                _check_tree_target(src_st, src_parent_real, src_name, dst_real, name)
+                if effective == "overwrite" and _lexists_at(dst_fd, name):
+                    tst = os.stat(name, dir_fd=dst_fd, follow_symlinks=False)
+                    if (src_st.st_dev, src_st.st_ino) == (tst.st_dev, tst.st_ino):
+                        raise ValueError(t("El origen y el destino son el mismo archivo.",
+                                           "The source and destination are the same file."))
+                final_name = None
+                if _same_device(src_st, dst_fd):
+                    try:
+                        final_name = _move_same_fs(src_fd, src_name, dst_fd, dst_real,
+                                                   name, effective)
+                    except _CrossDevice:
+                        final_name = _move_cross_fs(src_fd, src_name, dst_fd, dst_real,
+                                                    name, effective, target, stream)
+                else:
+                    final_name = _move_cross_fs(src_fd, src_name, dst_fd, dst_real,
+                                                name, effective, target, stream)
+                if final_name is None:
+                    _emit(stream, "SKIPPED " + target)
+                    results.append(("skipped", target))
+                    continue
+                final_target = os.path.join(dst_real, final_name)
+                _emit(stream, "MOVED " + final_target)
+                results.append(("moved", final_target))
+            finally:
+                os.close(src_fd)
+        return results
+    finally:
+        os.close(dst_fd)
+
+
+def duplicate_path(path, out=None):
+    stream = out if out is not None else sys.stdout
+    _check_cancel()
+    abs_src = _arg_path(path, "origen")
+    if _is_root_path(abs_src):
+        raise ValueError(t("No se puede duplicar la raíz del sistema.",
+                           "Refusing to duplicate the filesystem root."))
+    parent_fd, name, st, parent_real = _open_source(abs_src)
+    try:
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            raise ValueError(t("Tipo de archivo no soportado.", "Unsupported file type."))
+        target_name = _unique_name_at(parent_fd, name, "copy")
+        target = os.path.join(parent_real, target_name)
+        total = _measure_at(parent_fd, name)
+        progress = _Progress(total, target, stream)
+        tmp = _copy_to_temp(parent_fd, name, parent_fd, "copy", progress)
+        moved = False
+        try:
+            progress.finish()
+            _check_cancel()
+            while True:
+                try:
+                    _renameat2(tmp, target_name, parent_fd, parent_fd)
+                    moved = True
+                    tmp = None
+                    break
+                except OSError as exc:
+                    if exc.errno != errno.EEXIST:
+                        raise
+                    target_name = _unique_name_at(parent_fd, name, "copy")
+                    target = os.path.join(parent_real, target_name)
+                    progress.path = target
+        finally:
+            if not moved and tmp is not None:
+                _remove_temp(parent_fd, tmp)
+        _emit(stream, "DUPLICATED " + target)
+        return target
+    finally:
+        os.close(parent_fd)
+
+
+def make_dir(parent, name, out=None):
+    _check_cancel()
+    name = _valid_name(name)
+    parent_real, parent_fd = _open_parent_dir(parent)
+    try:
+        path = os.path.join(parent_real, name)
+        try:
+            os.mkdir(name, 0o777, dir_fd=parent_fd)
+        except FileExistsError:
+            raise ConflictError([path]) from None
+        return path
+    finally:
+        os.close(parent_fd)
+
+
+def touch_file(parent, name, out=None):
+    _check_cancel()
+    name = _valid_name(name)
+    parent_real, parent_fd = _open_parent_dir(parent)
+    try:
+        path = os.path.join(parent_real, name)
+        created = False
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _CLOEXEC
+        try:
+            fd = os.open(name, flags, 0o666, dir_fd=parent_fd)
+            os.close(fd)
+            created = True
+        except FileExistsError:
+            try:
+                os.utime(name, None, dir_fd=parent_fd, follow_symlinks=False)
+            except NotImplementedError:
+                os.utime(path, None)
+        return path, created
+    finally:
+        os.close(parent_fd)
+
+
+def _unescape_mountinfo(field):
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _read_mountinfo():
+    entries = []
+    try:
+        with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.split()
+                try:
+                    sep = parts.index("-")
+                except ValueError:
+                    continue
+                if sep < 5 or len(parts) < sep + 2:
+                    continue
+                mountpoint = os.path.normpath(_unescape_mountinfo(parts[4]))
+                fstype = parts[sep + 1]
+                source = _unescape_mountinfo(parts[sep + 2]) if len(parts) > sep + 2 else ""
+                entries.append((mountpoint, fstype, source))
+    except OSError:
+        pass
+    return entries
+
+
+def _mount_for_path(path):
+    real = os.path.realpath(path)
+    best = None
+    for mountpoint, fstype, source in _read_mountinfo():
+        if real == mountpoint or _is_within(real, mountpoint):
+            if best is None or len(mountpoint) > len(best[0]):
+                best = (mountpoint, fstype, source)
+    return best
+
+
+def _mount_entry(path):
+    norm = os.path.normpath(path)
+    candidates = {norm, os.path.realpath(norm)}
+    found = None
+    for mountpoint, fstype, source in _read_mountinfo():
+        if mountpoint in candidates:
+            found = (mountpoint, source, fstype)
+    return found
+
+
+def _type_name(mode):
+    if stat.S_ISREG(mode):
+        return "file"
+    if stat.S_ISDIR(mode):
+        return "directory"
+    if stat.S_ISLNK(mode):
+        return "symlink"
+    if stat.S_ISFIFO(mode):
+        return "fifo"
+    if stat.S_ISSOCK(mode):
+        return "socket"
+    if stat.S_ISCHR(mode):
+        return "char"
+    if stat.S_ISBLK(mode):
+        return "block"
+    return "other"
+
+
+def properties(path):
+    _check_cancel()
+    abs_path = _arg_path(path, "elemento")
+    try:
+        st = os.lstat(abs_path)
+    except OSError as exc:
+        raise ValueError(t("El elemento ya no está disponible.", "This item is no longer available.")) from exc
+    try:
+        owner = pwd.getpwuid(st.st_uid).pw_name
+    except KeyError:
+        owner = str(st.st_uid)
+    try:
+        group = grp.getgrgid(st.st_gid).gr_name
+    except KeyError:
+        group = str(st.st_gid)
+    modified = datetime.datetime.fromtimestamp(
+        st.st_mtime, datetime.timezone.utc).replace(microsecond=0).isoformat()
+    data = {
+        "type": _type_name(st.st_mode),
+        "size": str(st.st_size),
+        "mode": format(stat.S_IMODE(st.st_mode), "04o"),
+        "owner": owner,
+        "group": group,
+        "modified": modified,
+        "inode": str(st.st_ino),
+        "nlink": str(st.st_nlink),
+    }
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            data["target"] = os.readlink(abs_path)
+        except OSError:
+            data["target"] = ""
+    if stat.S_ISDIR(st.st_mode):
+        try:
+            data["entries"] = str(len(os.listdir(abs_path)))
+        except OSError:
+            pass
+    probe = os.path.realpath(os.path.dirname(abs_path)) if stat.S_ISLNK(st.st_mode) else os.path.realpath(abs_path)
+    mount = _mount_for_path(probe)
+    data["filesystem"] = mount[1] if mount else "unknown"
+    return data
+
+
+def _block_disk_and_removable(device):
+    base = os.path.basename(device)
+    sysdir = os.path.join("/sys/class/block", base)
+    if not os.path.exists(sysdir):
+        raise ValueError(t("El dispositivo no es un dispositivo de bloque.",
+                           "The device is not a block device."))
+    disk_base = base
+    real = os.path.realpath(sysdir)
+    if os.path.exists(os.path.join(sysdir, "partition")):
+        disk_base = os.path.basename(os.path.dirname(real))
+    disk = "/dev/" + disk_base
+    removable = False
+    try:
+        with open(os.path.join("/sys/class/block", disk_base, "removable"),
+                  "r", encoding="utf-8") as fh:
+            removable = fh.read().strip() == "1"
+    except OSError:
+        pass
+    if not removable:
+        info = _run_quiet(["lsblk", "-dn", "-o", "RM,TRAN", disk], 3).lower().split()
+        if "1" in info or "usb" in info:
+            removable = True
+    return disk, removable
+
+
+def eject_mount(mount, out=None):
+    stream = out if out is not None else sys.stdout
+    _check_cancel()
+    if not isinstance(mount, str) or not mount or "\x00" in mount:
+        raise ValueError(t("El punto de montaje no es válido.", "The mount point is invalid."))
+    abs_mount = os.path.abspath(mount)
+    if _is_root_path(abs_mount):
+        raise ValueError(t("No se puede expulsar la raíz del sistema.",
+                           "Refusing to eject the filesystem root."))
+    entry = _mount_entry(abs_mount)
+    if entry is None:
+        raise ValueError(t("La ruta no es un punto de montaje.", "The path is not a mount point."))
+    mountpoint, source, _fstype = entry
+    if not source.startswith("/dev/"):
+        raise ValueError(t("Este punto de montaje no corresponde a un dispositivo expulsable.",
+                           "This mount point is not backed by an ejectable device."))
+    is_loop = source.startswith("/dev/loop")
+    disk = None
+    if is_loop:
+        pass
+    else:
+        disk, removable = _block_disk_and_removable(source)
+        if not removable:
+            raise ValueError(t("Se rechaza expulsar un dispositivo no extraíble.",
+                               "Refusing to eject a non-removable device."))
+    try:
+        done = subprocess.run(
+            ["udisksctl", "unmount", "-b", source, "--no-user-interaction"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=MOUNT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc)) from exc
+    detail = ((done.stdout or "") + (done.stderr or "")).strip()
+    if done.returncode != 0:
+        raise ValueError(detail or t("No se pudo desmontar el dispositivo.",
+                                     "Could not unmount the device."))
+    if is_loop:
+        cmd = ["udisksctl", "loop-delete", "-b", source, "--no-user-interaction"]
+    else:
+        cmd = ["udisksctl", "power-off", "-b", disk, "--no-user-interaction"]
+    try:
+        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors="replace", timeout=MOUNT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc)) from exc
+    detail = ((done.stdout or "") + (done.stderr or "")).strip()
+    if done.returncode != 0:
+        raise ValueError(detail or t("El dispositivo se desmontó, pero no se pudo expulsar.",
+                                     "The device was unmounted, but could not be ejected."))
+    _emit(stream, "EJECTED " + mountpoint)
+    return mountpoint
+
+
+def search(root, query, limit=SEARCH_DEFAULT_LIMIT, max_depth=None, out=None):
+    stream = out if out is not None else sys.stdout
+    if not isinstance(root, str) or not root or "\x00" in root:
+        raise ValueError(t("La carpeta de búsqueda no es válida.", "The search folder is invalid."))
+    if not isinstance(query, str) or not query or "\x00" in query:
+        raise ValueError(t("La consulta de búsqueda no es válida.", "The search query is invalid."))
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError(t("El límite de resultados no es válido.", "The result limit is invalid."))
+    if max_depth is not None and (isinstance(max_depth, bool) or not isinstance(max_depth, int)
+                                  or max_depth < 1):
+        raise ValueError(t("La profundidad máxima no es válida.", "The maximum depth is invalid."))
+    _check_cancel()
+    root_abs = os.path.realpath(os.path.abspath(root))
+    try:
+        st = os.stat(root_abs)
+    except OSError as exc:
+        raise ValueError(t("La carpeta de búsqueda no está disponible.",
+                           "The search folder is not available.")) from exc
+    if not stat.S_ISDIR(st.st_mode):
+        raise ValueError(t("La búsqueda necesita una carpeta.", "Search needs a folder."))
+    needle = query.casefold()
+    seen_dirs = {(st.st_dev, st.st_ino)}
+    stack = [(root_abs, 1)]
+    count = 0
+    checked = 0
+    while stack:
+        _check_cancel()
+        directory, depth = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = sorted(it, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        subdirs = []
+        for entry in entries:
+            checked += 1
+            if checked % 64 == 0:
+                _check_cancel()
+            if needle in entry.name.casefold():
+                count += 1
+                _emit(stream, "RESULT " + os.path.join(directory, entry.name))
+                if count >= limit:
+                    return count
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if max_depth is not None and depth >= max_depth:
+                        continue
+                    est = entry.stat(follow_symlinks=False)
+                    key = (est.st_dev, est.st_ino)
+                    if key in seen_dirs:
+                        continue
+                    seen_dirs.add(key)
+                    subdirs.append((os.path.join(directory, entry.name), depth + 1))
+            except OSError:
+                continue
+        _check_cancel()
+        for sub in reversed(subdirs):
+            stack.append(sub)
+    return count
+
+
+def _parse_new_args(op, args):
+    conflict = None
+    limit = SEARCH_DEFAULT_LIMIT
+    max_depth = None
+    positional = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            positional.extend(args[index + 1:])
+            break
+        if arg == "--conflict" or arg.startswith("--conflict="):
+            if op not in ("copy", "move"):
+                raise ValueError(t("--conflict solo se usa con copy o move.",
+                                   "--conflict is only valid for copy or move."))
+            if conflict is not None:
+                raise ValueError(t("--conflict se indicó más de una vez.",
+                                   "--conflict was given more than once."))
+            if arg == "--conflict":
+                index += 1
+                if index >= len(args):
+                    raise ValueError(t("Falta el valor de --conflict.", "--conflict needs a value."))
+                value = args[index]
+            else:
+                value = arg.split("=", 1)[1]
+            value = value.strip().lower()
+            if value not in CONFLICT_POLICIES:
+                raise ValueError(t("Política de conflicto no válida: %s", "Invalid conflict policy: %s") % value)
+            conflict = value
+            index += 1
+            continue
+        if arg in ("--limit", "--depth") or arg.startswith("--limit=") or arg.startswith("--depth="):
+            if op != "search":
+                raise ValueError(t("Opción no válida para esta operación.", "Option not valid for this operation."))
+            key = arg.split("=", 1)[0]
+            if arg in ("--limit", "--depth"):
+                index += 1
+                if index >= len(args):
+                    raise ValueError(t("Falta el valor de %s.", "%s needs a value.") % key)
+                value = args[index]
+            else:
+                value = arg.split("=", 1)[1]
+            if not re.match(r"^[0-9]+$", value or ""):
+                raise ValueError(t("Valor numérico no válido para %s.", "Invalid numeric value for %s.") % key)
+            number = int(value)
+            if key == "--limit":
+                if number < 1:
+                    raise ValueError(t("Límite de resultados fuera de rango.", "Result limit out of range."))
+                limit = number
+            else:
+                if number < 1:
+                    raise ValueError(t("La profundidad debe ser al menos 1.", "Depth must be at least 1."))
+                max_depth = number
+            index += 1
+            continue
+        if arg.startswith("--"):
+            raise ValueError(t("Opción desconocida: %s", "Unknown option: %s") % arg)
+        positional.append(arg)
+        index += 1
+    return conflict, limit, max_depth, positional
+
+
+def _run_cli(op, args):
+    try:
+        conflict, limit, max_depth, pos = _parse_new_args(op, args)
+        if op == "copy":
+            if len(pos) < 2:
+                raise ValueError(t("Uso: copy [--conflict=MODO] ORIGEN... DESTINO",
+                                   "Usage: copy [--conflict=MODE] SOURCE... DESTDIR"))
+            copy_paths(pos[:-1], pos[-1], conflict=conflict)
+        elif op == "move":
+            if len(pos) < 2:
+                raise ValueError(t("Uso: move [--conflict=MODO] ORIGEN... DESTINO",
+                                   "Usage: move [--conflict=MODE] SOURCE... DESTDIR"))
+            move_paths(pos[:-1], pos[-1], conflict=conflict)
+        elif op == "duplicate":
+            if len(pos) != 1:
+                raise ValueError(t("Uso: duplicate RUTA", "Usage: duplicate PATH"))
+            duplicate_path(pos[0])
+        elif op == "mkdir":
+            if len(pos) != 2:
+                raise ValueError(t("Uso: mkdir CARPETA NOMBRE", "Usage: mkdir PARENT NAME"))
+            _emit(None, "CREATED " + make_dir(pos[0], pos[1]))
+        elif op == "touch":
+            if len(pos) != 2:
+                raise ValueError(t("Uso: touch CARPETA NOMBRE", "Usage: touch PARENT NAME"))
+            path, created = touch_file(pos[0], pos[1])
+            _emit(None, ("CREATED " if created else "TOUCHED ") + path)
+        elif op == "properties":
+            if len(pos) != 1:
+                raise ValueError(t("Uso: properties RUTA", "Usage: properties PATH"))
+            for key, value in properties(pos[0]).items():
+                _emit(None, "%s=%s" % (key, value))
+        elif op == "eject":
+            if len(pos) != 1:
+                raise ValueError(t("Uso: eject MONTAJE", "Usage: eject MOUNT"))
+            eject_mount(pos[0])
+        elif op == "search":
+            if len(pos) != 2:
+                raise ValueError(t("Uso: search CARPETA CONSULTA [--limit N] [--depth N]",
+                                   "Usage: search ROOT QUERY [--limit N] [--depth N]"))
+            search(pos[0], pos[1], limit=limit, max_depth=max_depth)
+        else:
+            raise ValueError(t("Acción desconocida.", "Unknown action."))
+        return 0
+    except ConflictError as exc:
+        for path in exc.paths:
+            _emit(None, "CONFLICT " + path)
+        return 4
+    except CancelledError as exc:
+        message = str(exc)
+        print("CANCELLED" + (" " + message if message else ""), file=sys.stderr, flush=True)
+        return 2
+    except (ValueError, OSError) as exc:
+        print("ERROR " + str(exc), file=sys.stderr, flush=True)
+        return 1
+
+
 def perform(op, path):
     _gtk()
     if op == "network":
@@ -1679,6 +2807,8 @@ def perform(op, path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in NEW_OPS:
+        sys.exit(_run_cli(sys.argv[1], sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "net-list":
         for uri, label in net_entries():
             print(uri + "\t" + label)

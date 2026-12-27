@@ -1,9 +1,13 @@
 """Pruebas con un HOME temporal y respuestas de diálogo simuladas."""
+import contextlib
 import errno
 import io
 import json
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 import os
 import shutil
 import tarfile
@@ -472,6 +476,874 @@ class Actions(TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+
+    # ------------------------------------------------------------------
+    # Secure file-management, search and eject operations
+    # ------------------------------------------------------------------
+    def _fresh(self, name):
+        path = root / name
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+        path.mkdir(parents=True)
+        return path
+
+    def _cli(self, op, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ui._run_cli(op, list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_copy_preserves_files_links_mode_mtime_and_reports_progress(self):
+        base = self._fresh("copy-basic")
+        src = base / "origen"
+        dst = base / "destino"
+        src.mkdir()
+        dst.mkdir()
+        note = src / "nota.txt"
+        note.write_text("hola mundo", encoding="utf-8")
+        os.chmod(note, 0o640)
+        os.utime(note, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        sub = src / "sub"
+        sub.mkdir()
+        os.chmod(sub, 0o750)
+        other = sub / "b.txt"
+        other.write_text("mundo", encoding="utf-8")
+        (src / "enlace").symlink_to("nota.txt")
+        (src / "enlace_roto").symlink_to("no-existe")
+        out = io.StringIO()
+        res = ui.copy_paths([str(src)], str(dst), out=out)
+        target = dst / "origen"
+        self.assertEqual(res, [("copied", str(target))])
+        self.assertEqual((target / "nota.txt").read_text(encoding="utf-8"), "hola mundo")
+        self.assertEqual(stat.S_IMODE((target / "nota.txt").stat().st_mode), 0o640)
+        self.assertLess(abs((target / "nota.txt").stat().st_mtime - 1_600_000_000), 0.001)
+        self.assertEqual(stat.S_IMODE((target / "sub").stat().st_mode), 0o750)
+        self.assertEqual((target / "sub" / "b.txt").read_text(encoding="utf-8"), "mundo")
+        self.assertTrue((target / "enlace").is_symlink())
+        self.assertEqual(os.readlink(target / "enlace"), "nota.txt")
+        self.assertTrue((target / "enlace_roto").is_symlink())
+        self.assertEqual(os.readlink(target / "enlace_roto"), "no-existe")
+        self.assertTrue(src.exists())
+        lines = out.getvalue().splitlines()
+        self.assertIn("COPIED " + str(target), lines)
+        total = len("hola mundo") + len("mundo")
+        progress = [line for line in lines if line.startswith("PROGRESS ")]
+        self.assertTrue(progress)
+        self.assertEqual(progress[-1], "PROGRESS %d %d %s" % (total, total, target))
+        self.assertFalse([p.name for p in dst.iterdir() if p.name.startswith(".vein-")])
+        # Regular file copy, including a filename with spaces.
+        spaced = src / "con espacio.txt"
+        spaced.write_text("x", encoding="utf-8")
+        out = io.StringIO()
+        res = ui.copy_paths([str(spaced)], str(dst), out=out)
+        self.assertEqual(res, [("copied", str(dst / "con espacio.txt"))])
+        self.assertEqual((dst / "con espacio.txt").read_text(encoding="utf-8"), "x")
+        # Special files are refused and leave no destination behind.
+        if hasattr(os, "mkfifo"):
+            fifo = src / "tubo"
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                ui.copy_paths([str(fifo)], str(dst), out=io.StringIO())
+            self.assertFalse((dst / "tubo").exists())
+            self.assertFalse((dst / "tubo").is_symlink())
+
+    def test_transfer_rejects_self_copy_root_and_traversal_names(self):
+        base = self._fresh("copy-security")
+        src = base / "carpeta"
+        src.mkdir()
+        (src / "a.txt").write_text("a", encoding="utf-8")
+        inner = src / "dentro"
+        inner.mkdir()
+        out = io.StringIO()
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(src)], str(src), out=out)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(src)], str(inner), out=out)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(src)], str(base), out=out)
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(src)], str(inner), out=out)
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(src)], str(base), out=out)
+        with self.assertRaises(ValueError):
+            ui.copy_paths(["/"], str(base), out=out)
+        with self.assertRaises(ValueError):
+            ui.move_paths(["/"], str(base), out=out)
+        with self.assertRaises(ValueError):
+            ui.duplicate_path("/", out=out)
+        self.assertFalse((inner / "carpeta").exists())
+        self.assertTrue((src / "a.txt").exists())
+        self.assertEqual(out.getvalue(), "")
+        # Names must not escape the parent folder.
+        parent = self._fresh("name-parent")
+        for bad in ("", ".", "..", "../fuera", "a/b", "x\x00y"):
+            with self.assertRaises(ValueError):
+                ui.make_dir(str(parent), bad)
+            with self.assertRaises(ValueError):
+                ui.touch_file(str(parent), bad)
+        self.assertFalse((base / "fuera").exists())
+        self.assertEqual(list(parent.iterdir()), [])
+        with self.assertRaises(ValueError):
+            ui.make_dir(str(base / "no-existe"), "x")
+        with self.assertRaises(ValueError):
+            ui.touch_file(str(base / "no-existe"), "x")
+
+    def test_copy_conflicts_are_never_silent_and_policies_work(self):
+        base = self._fresh("copy-conflict")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        new = src / "a.txt"
+        new.write_text("nuevo", encoding="utf-8")
+        old = dst / "a.txt"
+        old.write_text("viejo", encoding="utf-8")
+        out = io.StringIO()
+        with self.assertRaises(ui.ConflictError) as ctx:
+            ui.copy_paths([str(new)], str(dst), out=out)
+        self.assertEqual(ctx.exception.paths, [str(old)])
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(sorted(p.name for p in dst.iterdir()), ["a.txt"])
+        code, out, err = self._cli("copy", str(new), str(dst))
+        self.assertEqual(code, 4)
+        self.assertIn("CONFLICT " + str(old), out)
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        # Multi-source conflict is detected before anything is copied.
+        extra = src / "b.txt"
+        extra.write_text("b", encoding="utf-8")
+        with self.assertRaises(ui.ConflictError):
+            ui.copy_paths([str(extra), str(new)], str(dst), out=io.StringIO())
+        self.assertFalse((dst / "b.txt").exists())
+        # rename
+        out = io.StringIO()
+        res = ui.copy_paths([str(new)], str(dst), conflict="rename", out=out)
+        renamed = dst / "a (2).txt"
+        self.assertEqual(res, [("copied", str(renamed))])
+        self.assertEqual(renamed.read_text(encoding="utf-8"), "nuevo")
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        self.assertIn("COPIED " + str(renamed), out.getvalue())
+        ui.copy_paths([str(new)], str(dst), conflict="rename", out=io.StringIO())
+        self.assertEqual((dst / "a (3).txt").read_text(encoding="utf-8"), "nuevo")
+        # skip
+        out = io.StringIO()
+        res = ui.copy_paths([str(new)], str(dst), conflict="skip", out=out)
+        self.assertEqual(res, [("skipped", str(old))])
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        self.assertIn("SKIPPED " + str(old), out.getvalue())
+        # overwrite file
+        ui.copy_paths([str(new)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertEqual(old.read_text(encoding="utf-8"), "nuevo")
+        self.assertEqual(sorted(p.name for p in dst.iterdir()),
+                         ["a (2).txt", "a (3).txt", "a.txt"])
+        # overwrite directory replaces the whole tree, no leftover backup
+        srcd = src / "dir"
+        srcd.mkdir()
+        (srcd / "nuevo.txt").write_text("n", encoding="utf-8")
+        dstd = dst / "dir"
+        dstd.mkdir()
+        (dstd / "viejo.txt").write_text("v", encoding="utf-8")
+        (dstd / "sub").mkdir()
+        (dstd / "sub" / "x").write_text("x", encoding="utf-8")
+        ui.copy_paths([str(srcd)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertEqual(sorted(p.name for p in dstd.iterdir()), ["nuevo.txt"])
+        self.assertFalse([p.name for p in dst.iterdir() if p.name.startswith(".vein-")])
+        # ask: declined means skip, accepted means overwrite
+        old.write_text("viejo", encoding="utf-8")
+        with patch.object(ui, "confirm", return_value=False) as ask:
+            res = ui.copy_paths([str(new)], str(dst), conflict="ask", out=io.StringIO())
+        self.assertTrue(ask.called)
+        self.assertEqual(res, [("skipped", str(old))])
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        with patch.object(ui, "confirm", return_value=True):
+            ui.copy_paths([str(new)], str(dst), conflict="ask", out=io.StringIO())
+        self.assertEqual(old.read_text(encoding="utf-8"), "nuevo")
+
+    def test_overwrite_does_not_follow_destination_symlink_and_symlinked_self_copy(self):
+        base = self._fresh("overwrite-link")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        victim = dst / "victim.txt"
+        victim.write_text("victima", encoding="utf-8")
+        link = dst / "a.txt"
+        link.symlink_to("victim.txt")
+        new = src / "a.txt"
+        new.write_text("nuevo", encoding="utf-8")
+        ui.copy_paths([str(new)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(link.read_text(encoding="utf-8"), "nuevo")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "victima")
+        link.unlink()
+        link.symlink_to("victim.txt")
+        move_src = src / "a.txt"
+        move_src.write_text("movido", encoding="utf-8")
+        ui.move_paths([str(move_src)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(link.read_text(encoding="utf-8"), "movido")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "victima")
+        self.assertFalse(move_src.exists())
+        # A dangling destination symlink is still a conflict without a policy.
+        broken = dst / "roto"
+        broken.symlink_to("no-existe")
+        broken_src = src / "roto"
+        broken_src.write_text("r", encoding="utf-8")
+        with self.assertRaises(ui.ConflictError):
+            ui.copy_paths([str(broken_src)], str(dst), out=io.StringIO())
+        self.assertTrue(broken.is_symlink())
+        self.assertFalse((dst / "roto").exists())
+        # Copying a directory through a symlink that points back into itself.
+        folder = base / "carpeta"
+        folder.mkdir()
+        (folder / "x").write_text("x", encoding="utf-8")
+        alias = base / "alias"
+        alias.symlink_to(folder, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            ui.copy_paths([str(folder)], str(alias), out=io.StringIO())
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["x"])
+
+    def test_move_same_filesystem_conflicts_and_directory_replacement(self):
+        base = self._fresh("move-same")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        item = src / "m.txt"
+        item.write_text("mover", encoding="utf-8")
+        os.chmod(item, 0o600)
+        out = io.StringIO()
+        res = ui.move_paths([str(item)], str(dst), out=out)
+        self.assertEqual(res, [("moved", str(dst / "m.txt"))])
+        self.assertFalse(item.exists())
+        self.assertEqual((dst / "m.txt").read_text(encoding="utf-8"), "mover")
+        self.assertEqual(stat.S_IMODE((dst / "m.txt").stat().st_mode), 0o600)
+        self.assertIn("MOVED " + str(dst / "m.txt"), out.getvalue())
+        # Conflict without policy: nothing changes.
+        item2 = src / "m.txt"
+        item2.write_text("nuevo", encoding="utf-8")
+        old = dst / "m.txt"
+        old.write_text("viejo", encoding="utf-8")
+        with self.assertRaises(ui.ConflictError):
+            ui.move_paths([str(item2)], str(dst), out=io.StringIO())
+        self.assertTrue(item2.exists())
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        code, out, err = self._cli("move", str(item2), str(dst))
+        self.assertEqual(code, 4)
+        self.assertIn("CONFLICT " + str(old), out)
+        # skip keeps source
+        out = io.StringIO()
+        res = ui.move_paths([str(item2)], str(dst), conflict="skip", out=out)
+        self.assertEqual(res, [("skipped", str(old))])
+        self.assertTrue(item2.exists())
+        self.assertEqual(old.read_text(encoding="utf-8"), "viejo")
+        # rename leaves existing and moves to a unique name
+        res = ui.move_paths([str(item2)], str(dst), conflict="rename", out=io.StringIO())
+        self.assertEqual(res, [("moved", str(dst / "m (2).txt"))])
+        self.assertFalse(item2.exists())
+        self.assertEqual((dst / "m (2).txt").read_text(encoding="utf-8"), "nuevo")
+        # overwrite file
+        item3 = src / "m.txt"
+        item3.write_text("otra", encoding="utf-8")
+        ui.move_paths([str(item3)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertFalse(item3.exists())
+        self.assertEqual(old.read_text(encoding="utf-8"), "otra")
+        # overwrite non-empty directory
+        sd = src / "carpeta"
+        sd.mkdir()
+        (sd / "a").write_text("a", encoding="utf-8")
+        dd = dst / "carpeta"
+        dd.mkdir()
+        (dd / "b").write_text("b", encoding="utf-8")
+        ui.move_paths([str(sd)], str(dst), conflict="overwrite", out=io.StringIO())
+        self.assertFalse(sd.exists())
+        self.assertEqual(sorted(p.name for p in dd.iterdir()), ["a"])
+        self.assertFalse([p.name for p in dst.iterdir() if p.name.startswith(".vein-")])
+        # moving onto itself / into itself is rejected.
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(dd)], str(dst), conflict="overwrite", out=io.StringIO())
+        inner = dd / "dentro"
+        inner.mkdir()
+        with self.assertRaises(ValueError):
+            ui.move_paths([str(dd)], str(inner), conflict="overwrite", out=io.StringIO())
+        # Hardlink to the same inode must not be mistaken for a successful move.
+        hard_src = src / "h.txt"
+        hard_dst = dst / "h.txt"
+        hard_src.write_text("h", encoding="utf-8")
+        try:
+            os.link(hard_src, hard_dst)
+        except OSError:
+            pass
+        else:
+            with self.assertRaises(ValueError):
+                ui.move_paths([str(hard_src)], str(dst), conflict="overwrite", out=io.StringIO())
+            self.assertTrue(hard_src.exists())
+            self.assertTrue(hard_dst.exists())
+
+    def test_move_cross_filesystem_copies_verifies_then_removes_source(self):
+        base = self._fresh("move-cross")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        tree = src / "carpeta"
+        tree.mkdir()
+        os.chmod(tree, 0o750)
+        (tree / "a.txt").write_text("contenido", encoding="utf-8")
+        (tree / "sub").mkdir()
+        (tree / "sub" / "b.bin").write_bytes(b"\x00\x01" * 50)
+        (tree / "link").symlink_to("a.txt")
+        old = ui._same_device
+        ui._same_device = lambda src_st, dst_fd: False
+        try:
+            out = io.StringIO()
+            res = ui.move_paths([str(tree)], str(dst), out=out)
+            target = dst / "carpeta"
+            self.assertEqual(res, [("moved", str(target))])
+            self.assertFalse(tree.exists())
+            self.assertEqual((target / "a.txt").read_text(encoding="utf-8"), "contenido")
+            self.assertEqual((target / "sub" / "b.bin").read_bytes(), b"\x00\x01" * 50)
+            self.assertTrue((target / "link").is_symlink())
+            self.assertEqual(os.readlink(target / "link"), "a.txt")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o750)
+            self.assertIn("PROGRESS ", out.getvalue())
+            self.assertIn("MOVED " + str(target), out.getvalue())
+            self.assertEqual(sorted(p.name for p in dst.iterdir()), ["carpeta"])
+            # Verification failure leaves the source untouched and no temp/target.
+            src2 = base / "src2"
+            src2.mkdir()
+            item = src2 / "dato.txt"
+            item.write_text("dato", encoding="utf-8")
+            dst2 = base / "dst2"
+            dst2.mkdir()
+            with patch.object(ui, "_verify_node", side_effect=ValueError("no coincide")):
+                with self.assertRaises(ValueError):
+                    ui.move_paths([str(item)], str(dst2), out=io.StringIO())
+            self.assertTrue(item.exists())
+            self.assertEqual(list(dst2.iterdir()), [])
+            # Overwrite across filesystems replaces the destination atomically.
+            src3 = base / "src3"
+            src3.mkdir()
+            item3 = src3 / "x.txt"
+            item3.write_text("nuevo", encoding="utf-8")
+            dst3 = base / "dst3"
+            dst3.mkdir()
+            (dst3 / "x.txt").write_text("viejo", encoding="utf-8")
+            ui.move_paths([str(item3)], str(dst3), conflict="overwrite", out=io.StringIO())
+            self.assertFalse(item3.exists())
+            self.assertEqual((dst3 / "x.txt").read_text(encoding="utf-8"), "nuevo")
+            self.assertEqual(sorted(p.name for p in dst3.iterdir()), ["x.txt"])
+        finally:
+            ui._same_device = old
+
+    def test_cancel_cleans_partial_temps_and_returns_code_2(self):
+        base = self._fresh("cancel")
+        src = base / "src"
+        dst = base / "dst"
+        src.mkdir()
+        dst.mkdir()
+        item = src / "grande.bin"
+        item.write_bytes(b"abcdefghij")
+        flag = base / "cancel.flag"
+        old_env = os.environ.get("VEIN_CANCEL_FILE")
+        old_chunk = ui.CHUNK_SIZE
+        old_write = ui._write_all
+        calls = {"n": 0}
+
+        def write_then_cancel(fd, data):
+            old_write(fd, data)
+            calls["n"] += 1
+            flag.write_text("1", encoding="utf-8")
+
+        try:
+            os.environ["VEIN_CANCEL_FILE"] = str(flag)
+            ui.CHUNK_SIZE = 4
+            ui._write_all = write_then_cancel
+            with self.assertRaises(ui.CancelledError):
+                ui.copy_paths([str(item)], str(dst), out=io.StringIO())
+            self.assertGreaterEqual(calls["n"], 1)
+            self.assertEqual(list(dst.iterdir()), [])
+            self.assertTrue(item.exists())
+            # Cancelled cross-filesystem move also leaves source intact.
+            calls["n"] = 0
+            flag.unlink()
+            old_same = ui._same_device
+            ui._same_device = lambda src_st, dst_fd: False
+            try:
+                with self.assertRaises(ui.CancelledError):
+                    ui.move_paths([str(item)], str(dst), out=io.StringIO())
+            finally:
+                ui._same_device = old_same
+            self.assertEqual(list(dst.iterdir()), [])
+            self.assertTrue(item.exists())
+            # CLI returns 2 and cleans up when the cancel file is already set.
+            flag.write_text("1", encoding="utf-8")
+            code, out, err = self._cli("copy", str(item), str(dst))
+            self.assertEqual(code, 2)
+            self.assertIn("CANCELLED", err)
+            self.assertEqual(list(dst.iterdir()), [])
+            for op, args in (("mkdir", [str(dst), "nueva"]),
+                             ("touch", [str(dst), "nuevo"]),
+                             ("properties", [str(item)]),
+                             ("duplicate", [str(item)]),
+                             ("search", [str(base), "x"]),
+                             ("move", [str(item), str(dst)])):
+                code, out, err = self._cli(op, *args)
+                self.assertEqual(code, 2, (op, out, err))
+                self.assertIn("CANCELLED", err)
+            self.assertEqual(list(dst.iterdir()), [])
+            self.assertTrue(item.exists())
+        finally:
+            ui._write_all = old_write
+            ui.CHUNK_SIZE = old_chunk
+            if old_env is None:
+                os.environ.pop("VEIN_CANCEL_FILE", None)
+            else:
+                os.environ["VEIN_CANCEL_FILE"] = old_env
+
+    def test_duplicate_names_files_directories_symlinks_and_limits(self):
+        base = self._fresh("dup-case")
+        item = base / "nota.txt"
+        item.write_text("hola", encoding="utf-8")
+        os.chmod(item, 0o600)
+        out = io.StringIO()
+        first = ui.duplicate_path(str(item), out=out)
+        self.assertEqual(first, str(base / "nota (copy).txt"))
+        self.assertEqual(Path(first).read_text(encoding="utf-8"), "hola")
+        self.assertEqual(item.read_text(encoding="utf-8"), "hola")
+        self.assertIn("DUPLICATED " + first, out.getvalue())
+        self.assertEqual(stat.S_IMODE(Path(first).stat().st_mode), 0o600)
+        second = ui.duplicate_path(str(item), out=io.StringIO())
+        self.assertEqual(second, str(base / "nota (copy 2).txt"))
+        third = ui.duplicate_path(str(item), out=io.StringIO())
+        self.assertEqual(third, str(base / "nota (copy 3).txt"))
+        readme = base / "README"
+        readme.write_text("r", encoding="utf-8")
+        self.assertEqual(ui.duplicate_path(str(readme), out=io.StringIO()),
+                         str(base / "README (copy)"))
+        env = base / ".env"
+        env.write_text("e", encoding="utf-8")
+        self.assertEqual(ui.duplicate_path(str(env), out=io.StringIO()),
+                         str(base / ".env (copy)"))
+        folder = base / "carpeta"
+        folder.mkdir()
+        (folder / "a.txt").write_text("a", encoding="utf-8")
+        (folder / "sub").mkdir()
+        (folder / "sub" / "b.txt").write_text("b", encoding="utf-8")
+        dup_dir = ui.duplicate_path(str(folder), out=io.StringIO())
+        self.assertEqual(dup_dir, str(base / "carpeta (copy)"))
+        self.assertEqual((Path(dup_dir) / "sub" / "b.txt").read_text(encoding="utf-8"), "b")
+        link = base / "enlace"
+        link.symlink_to("nota.txt")
+        dup_link = ui.duplicate_path(str(link), out=io.StringIO())
+        self.assertEqual(dup_link, str(base / "enlace (copy)"))
+        self.assertTrue(Path(dup_link).is_symlink())
+        self.assertEqual(os.readlink(dup_link), "nota.txt")
+        if hasattr(os, "mkfifo"):
+            fifo = base / "tubo"
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                ui.duplicate_path(str(fifo), out=io.StringIO())
+            self.assertFalse((base / "tubo (copy)").exists())
+        with self.assertRaises(ValueError):
+            ui.duplicate_path(str(base / "no-existe"), out=io.StringIO())
+
+    def test_mkdir_touch_conflicts_traversal_symlink_and_permissions(self):
+        base = self._fresh("mk")
+        path = ui.make_dir(str(base), "nueva")
+        self.assertEqual(path, str(base / "nueva"))
+        self.assertTrue((base / "nueva").is_dir())
+        with self.assertRaises(ui.ConflictError):
+            ui.make_dir(str(base), "nueva")
+        code, out, err = self._cli("mkdir", str(base), "nueva")
+        self.assertEqual(code, 4)
+        self.assertIn("CONFLICT " + str(base / "nueva"), out)
+        created_path, created = ui.touch_file(str(base), "archivo.txt")
+        self.assertTrue(created)
+        self.assertEqual(created_path, str(base / "archivo.txt"))
+        self.assertEqual((base / "archivo.txt").read_text(encoding="utf-8"), "")
+        old = time.time() - 100
+        os.utime(base / "archivo.txt", (old, old))
+        _, created_again = ui.touch_file(str(base), "archivo.txt")
+        self.assertFalse(created_again)
+        self.assertGreater((base / "archivo.txt").stat().st_mtime, old)
+        code, out, err = self._cli("touch", str(base), "archivo.txt")
+        self.assertEqual(code, 0)
+        self.assertIn("TOUCHED " + str(base / "archivo.txt"), out)
+        code, out, err = self._cli("touch", str(base), "otro.txt")
+        self.assertEqual(code, 0)
+        self.assertIn("CREATED " + str(base / "otro.txt"), out)
+        # Touching an existing symlink never follows it to the target.
+        target = base / "objetivo.txt"
+        target.write_text("intacto", encoding="utf-8")
+        os.utime(target, (old, old))
+        target_mtime = target.stat().st_mtime
+        link = base / "enlace"
+        link.symlink_to("objetivo.txt")
+        _, created = ui.touch_file(str(base), "enlace")
+        self.assertFalse(created)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(encoding="utf-8"), "intacto")
+        self.assertEqual(target.stat().st_mtime, target_mtime)
+        # Traversal names and missing parents are rejected.
+        for bad in ("", ".", "..", "../mk-fuera", "a/b"):
+            with self.assertRaises(ValueError):
+                ui.make_dir(str(base), bad)
+            with self.assertRaises(ValueError):
+                ui.touch_file(str(base), bad)
+        self.assertFalse((root / "mk-fuera").exists())
+        with self.assertRaises(ValueError):
+            ui.make_dir(str(base / "ausente"), "x")
+        with self.assertRaises(ValueError):
+            ui.touch_file(str(base / "ausente"), "x")
+        # Permission errors as a normal user.
+        if os.geteuid() != 0:
+            locked = base / "bloqueada"
+            locked.mkdir()
+            os.chmod(locked, 0o500)
+            try:
+                with self.assertRaises(OSError):
+                    ui.make_dir(str(locked), "no")
+                with self.assertRaises(OSError):
+                    ui.touch_file(str(locked), "no.txt")
+                unreadable = base / "privado.txt"
+                unreadable.write_text("secreto", encoding="utf-8")
+                os.chmod(unreadable, 0o000)
+                dest = base / "destino"
+                dest.mkdir()
+                try:
+                    with self.assertRaises(OSError):
+                        ui.copy_paths([str(unreadable)], str(dest), out=io.StringIO())
+                    self.assertEqual(list(dest.iterdir()), [])
+                finally:
+                    os.chmod(unreadable, 0o600)
+                code, out, err = self._cli("touch", str(locked), "no.txt")
+                self.assertEqual(code, 1)
+                self.assertIn("ERROR ", err)
+            finally:
+                os.chmod(locked, 0o700)
+
+    def test_properties_metadata_for_file_directory_symlink_and_fifo(self):
+        base = self._fresh("props")
+        item = base / "datos.bin"
+        item.write_bytes(b"abc123")
+        os.chmod(item, 0o640)
+        stamp = 1_600_000_000_000_000_000
+        os.utime(item, ns=(stamp, stamp))
+        st = item.stat()
+        props = ui.properties(str(item))
+        self.assertEqual(props["type"], "file")
+        self.assertEqual(props["size"], "6")
+        self.assertEqual(props["mode"], "0640")
+        self.assertTrue(props["owner"])
+        self.assertTrue(props["group"])
+        self.assertEqual(props["modified"], "2020-09-13T12:26:40+00:00")
+        self.assertEqual(props["inode"], str(st.st_ino))
+        self.assertEqual(props["nlink"], str(st.st_nlink))
+        self.assertNotIn("target", props)
+        self.assertNotIn("entries", props)
+        self.assertTrue(props["filesystem"])
+        self.assertNotEqual(props["filesystem"], "unknown")
+        folder = base / "dir"
+        folder.mkdir()
+        (folder / "a").write_text("a", encoding="utf-8")
+        (folder / "b").write_text("b", encoding="utf-8")
+        dprops = ui.properties(str(folder))
+        self.assertEqual(dprops["type"], "directory")
+        self.assertEqual(dprops["entries"], "2")
+        self.assertEqual(dprops["nlink"], str(folder.stat().st_nlink))
+        link = base / "link"
+        link.symlink_to("datos.bin")
+        lprops = ui.properties(str(link))
+        self.assertEqual(lprops["type"], "symlink")
+        self.assertEqual(lprops["target"], "datos.bin")
+        self.assertEqual(lprops["inode"], str(link.lstat().st_ino))
+        if hasattr(os, "mkfifo"):
+            fifo = base / "tubo"
+            os.mkfifo(fifo)
+            self.assertEqual(ui.properties(str(fifo))["type"], "fifo")
+        with self.assertRaises(ValueError):
+            ui.properties(str(base / "no-existe"))
+        code, out, err = self._cli("properties", str(item))
+        self.assertEqual(code, 0)
+        parsed = dict(line.split("=", 1) for line in out.splitlines())
+        self.assertEqual(parsed["type"], "file")
+        self.assertEqual(parsed["size"], "6")
+        self.assertEqual(parsed["mode"], "0640")
+        self.assertIn("filesystem", parsed)
+        self.assertIn("modified", parsed)
+
+    def test_search_filters_depth_limit_symlinks_permissions_and_cancel(self):
+        self.assertEqual(ui.SEARCH_DEFAULT_LIMIT, 500)
+        base = self._fresh("search")
+        tree = base / "tree"
+        tree.mkdir()
+        (tree / "Nota.txt").write_text("1", encoding="utf-8")
+        (tree / "otra.md").write_text("2", encoding="utf-8")
+        sub = tree / "sub"
+        sub.mkdir()
+        (sub / "nota_hija.txt").write_text("3", encoding="utf-8")
+        deep = sub / "hondo"
+        deep.mkdir()
+        (deep / "NOTA_FINAL.txt").write_text("4", encoding="utf-8")
+        (sub / "loop").symlink_to("..")
+        outside = base / "fuera"
+        outside.mkdir()
+        (outside / "nota_externa.txt").write_text("x", encoding="utf-8")
+        (tree / "enlace_fuera").symlink_to(outside, target_is_directory=True)
+        out = io.StringIO()
+        count = ui.search(str(tree), "nota", out=out)
+        lines = out.getvalue().splitlines()
+        results = [line[len("RESULT "):] for line in lines if line.startswith("RESULT ")]
+        self.assertEqual(count, 3)
+        self.assertEqual(len(results), 3)
+        self.assertEqual(len({os.path.realpath(p) for p in results}), 3)
+        self.assertTrue(all(os.path.isabs(p) and os.path.lexists(p) for p in results))
+        self.assertFalse(any("externa" in p for p in results))
+        self.assertFalse(any("loop" in p for p in results))
+        # case-insensitive basename match
+        self.assertIn(str(tree / "Nota.txt"), results)
+        self.assertIn(str(deep / "NOTA_FINAL.txt"), results)
+        # limit
+        out = io.StringIO()
+        self.assertEqual(ui.search(str(tree), "nota", limit=2, out=out), 2)
+        self.assertEqual(len(out.getvalue().splitlines()), 2)
+        # depth: 1 = immediate children only, 2 adds one directory level
+        out = io.StringIO()
+        self.assertEqual(ui.search(str(tree), "nota", max_depth=1, out=out), 1)
+        self.assertEqual([line[len("RESULT "):] for line in out.getvalue().splitlines()],
+                         [str(tree / "Nota.txt")])
+        out = io.StringIO()
+        self.assertEqual(ui.search(str(tree), "nota", max_depth=2, out=out), 2)
+        # CLI filters
+        code, out, err = self._cli("search", str(tree), "nota", "--limit", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("RESULT ")]), 1)
+        code, out, err = self._cli("search", str(tree), "nota", "--depth=1")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), ["RESULT " + str(tree / "Nota.txt")])
+        for args in (("search", str(tree), "nota", "--limit=0"),
+                     ("search", str(tree), "nota", "--limit=x"),
+                     ("search", str(tree), "nota", "--depth=0"),
+                     ("search", str(tree), "",),
+                     ("search", str(base / "no-existe"), "x"),
+                     ("search", str(tree / "Nota.txt"), "x"),
+                     ("search", str(tree), "nota", "--conflict=skip"),
+                     ("search", str(tree), "nota", "--limit"),
+                     ("search", str(tree), "nota", "--desconocida")):
+            code, out, err = self._cli(*args)
+            self.assertEqual(code, 1, (args, out, err))
+            self.assertIn("ERROR ", err)
+        # Permission errors are skipped, not fatal.
+        if os.geteuid() != 0:
+            locked = tree / "privada"
+            locked.mkdir()
+            (locked / "nota_secreta.txt").write_text("s", encoding="utf-8")
+            os.chmod(locked, 0o000)
+            try:
+                out = io.StringIO()
+                self.assertEqual(ui.search(str(tree), "nota", out=out), 3)
+                self.assertNotIn("secreta", out.getvalue())
+            finally:
+                os.chmod(locked, 0o700)
+        # Cancellation aborts and propagates.
+        flag = base / "cancel"
+        flag.write_text("1", encoding="utf-8")
+        old_env = os.environ.get("VEIN_CANCEL_FILE")
+        os.environ["VEIN_CANCEL_FILE"] = str(flag)
+        try:
+            with self.assertRaises(ui.CancelledError):
+                ui.search(str(tree), "nota", out=io.StringIO())
+        finally:
+            if old_env is None:
+                os.environ.pop("VEIN_CANCEL_FILE", None)
+            else:
+                os.environ["VEIN_CANCEL_FILE"] = old_env
+
+    def test_eject_unmounts_and_powers_off_removable_mount_only(self):
+        mounts = [
+            ("/run/media/clawside/USB", "vfat", "/dev/sdb1"),
+            ("/run/media/clawside/INTERNAL", "ext4", "/dev/nvme0n1p1"),
+            ("/", "btrfs", "/dev/sda2"),
+            ("/mnt/iso", "iso9660", "/dev/loop7"),
+            ("/media/red", "fuse.sshfs", "nas:/export"),
+        ]
+        state = {"fail": None}
+        cmds = []
+        blocked = []
+
+        class Done:
+            def __init__(self, rc=0, out=""):
+                self.returncode = rc
+                self.stdout = out
+                self.stderr = ""
+
+        def fake_run(cmd, **kw):
+            cmds.append(cmd)
+            if state["fail"] == "unmount":
+                return Done(1, "unmount failed")
+            if cmd[1] == "unmount":
+                return Done(0, "Unmounted %s\n" % cmd[3])
+            if state["fail"] == "power":
+                return Done(1, "power-off failed")
+            return Done(0, "Powered off\n")
+
+        def block(device):
+            blocked.append(device)
+            if device == "/dev/nvme0n1p1":
+                return "/dev/nvme0n1", False
+            return "/dev/sdb", True
+
+        with patch.object(ui, "_read_mountinfo", return_value=mounts), \
+             patch.object(ui, "_block_disk_and_removable", side_effect=block), \
+             patch.object(ui.subprocess, "run", side_effect=fake_run):
+            out = io.StringIO()
+            result = ui.eject_mount("/run/media/clawside/USB", out=out)
+            self.assertEqual(result, "/run/media/clawside/USB")
+            self.assertEqual(out.getvalue(), "EJECTED /run/media/clawside/USB\n")
+            self.assertEqual(cmds, [
+                ["udisksctl", "unmount", "-b", "/dev/sdb1", "--no-user-interaction"],
+                ["udisksctl", "power-off", "-b", "/dev/sdb", "--no-user-interaction"],
+            ])
+            self.assertEqual(blocked, ["/dev/sdb1"])
+            # Non-removable internal mount is refused without running udisks.
+            cmds.clear()
+            with self.assertRaises(ValueError):
+                ui.eject_mount("/run/media/clawside/INTERNAL", out=io.StringIO())
+            self.assertEqual(cmds, [])
+            # Root, non-mount, and non-block mounts are refused.
+            cmds.clear()
+            for bad in ("/", "/no/montado", "/media/red"):
+                with self.assertRaises(ValueError):
+                    ui.eject_mount(bad, out=io.StringIO())
+            self.assertEqual(cmds, [])
+            # Loop-mounted image: unmount then loop-delete (no power-off).
+            cmds.clear()
+            result = ui.eject_mount("/mnt/iso", out=io.StringIO())
+            self.assertEqual(result, "/mnt/iso")
+            self.assertEqual(cmds, [
+                ["udisksctl", "unmount", "-b", "/dev/loop7", "--no-user-interaction"],
+                ["udisksctl", "loop-delete", "-b", "/dev/loop7", "--no-user-interaction"],
+            ])
+            # Unmount failure stops before power-off.
+            cmds.clear()
+            blocked.clear()
+            state["fail"] = "unmount"
+            with self.assertRaises(ValueError) as ctx:
+                ui.eject_mount("/run/media/clawside/USB", out=io.StringIO())
+            self.assertEqual(len(cmds), 1)
+            self.assertIn("unmount failed", str(ctx.exception))
+            # Power-off failure is reported after unmount.
+            cmds.clear()
+            state["fail"] = "power"
+            with self.assertRaises(ValueError):
+                ui.eject_mount("/run/media/clawside/USB", out=io.StringIO())
+            self.assertEqual(len(cmds), 2)
+            # CLI contract.
+            state["fail"] = None
+            code, out, err = self._cli("eject", "/run/media/clawside/USB")
+            self.assertEqual(code, 0)
+            self.assertIn("EJECTED /run/media/clawside/USB", out)
+
+    def test_new_cli_headless_contracts_and_subprocess_exit_codes(self):
+        base = self._fresh("cli")
+        src = base / "src.txt"
+        src.write_text("cli", encoding="utf-8")
+        dst = base / "dst"
+        dst.mkdir()
+        for op, args in (("copy", []), ("copy", [str(src)]), ("move", [str(src)]),
+                         ("duplicate", []), ("duplicate", [str(src), str(dst)]),
+                         ("mkdir", [str(base)]), ("touch", [str(base)]),
+                         ("properties", []), ("eject", []), ("search", [str(base)])):
+            code, out, err = self._cli(op, *args)
+            self.assertEqual(code, 1, (op, args, out, err))
+            self.assertIn("ERROR ", err)
+        for args in (("copy", "--conflict=bad", str(src), str(dst)),
+                     ("copy", "--conflict", str(src), str(dst)),
+                     ("copy", "--conflict=skip", "--conflict=rename", str(src), str(dst)),
+                     ("copy", "--limit=2", str(src), str(dst)),
+                     ("copy", "--desconocida", str(src), str(dst)),
+                     ("duplicate", "--conflict=skip", str(src))):
+            code, out, err = self._cli(*args)
+            self.assertEqual(code, 1, (args, out, err))
+            self.assertIn("ERROR ", err)
+        # copy success/conflict/skip/rename/overwrite and trailing flag
+        code, out, err = self._cli("copy", str(src), str(dst))
+        self.assertEqual(code, 0)
+        self.assertIn("COPIED " + str(dst / "src.txt"), out)
+        self.assertEqual(err, "")
+        code, out, err = self._cli("copy", str(src), str(dst))
+        self.assertEqual(code, 4)
+        self.assertIn("CONFLICT " + str(dst / "src.txt"), out)
+        code, out, err = self._cli("copy", str(src), str(dst), "--conflict=skip")
+        self.assertEqual(code, 0)
+        self.assertIn("SKIPPED " + str(dst / "src.txt"), out)
+        code, out, err = self._cli("copy", "--conflict=rename", str(src), str(dst))
+        self.assertEqual(code, 0)
+        self.assertIn("COPIED " + str(dst / "src (2).txt"), out)
+        code, out, err = self._cli("copy", "--conflict=overwrite", str(src), str(dst))
+        self.assertEqual(code, 0)
+        self.assertIn("COPIED " + str(dst / "src.txt"), out)
+        # duplicate / mkdir / touch / properties / search CLI lines
+        code, out, err = self._cli("duplicate", str(src))
+        self.assertEqual(code, 0)
+        self.assertIn("DUPLICATED " + str(base / "src (copy).txt"), out)
+        code, out, err = self._cli("mkdir", str(base), "nueva")
+        self.assertEqual(code, 0)
+        self.assertIn("CREATED " + str(base / "nueva"), out)
+        code, out, err = self._cli("touch", str(base), "nuevo.txt")
+        self.assertEqual(code, 0)
+        self.assertIn("CREATED " + str(base / "nuevo.txt"), out)
+        code, out, err = self._cli("touch", str(base), "nuevo.txt")
+        self.assertEqual(code, 0)
+        self.assertIn("TOUCHED " + str(base / "nuevo.txt"), out)
+        code, out, err = self._cli("properties", str(src))
+        self.assertEqual(code, 0)
+        self.assertIn("type=file", out)
+        self.assertTrue(all("=" in line for line in out.splitlines()))
+        code, out, err = self._cli("search", str(base), "src", "--limit=1")
+        self.assertEqual(code, 0)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("RESULT ")]), 1)
+        # Real subprocess: new ops must work headless with -I (no DISPLAY).
+        script = str(Path(__file__).resolve().with_name("vein_actions.py"))
+        env = dict(os.environ)
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "VEIN_CANCEL_FILE"):
+            env.pop(key, None)
+        subdst = base / "subdst"
+        subdst.mkdir()
+        done = subprocess.run([sys.executable, "-I", script, "copy", str(src), str(subdst)],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("COPIED " + str(subdst / "src.txt"), done.stdout)
+        done = subprocess.run([sys.executable, "-I", script, "copy", str(src), str(subdst)],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 4, (done.stdout, done.stderr))
+        self.assertIn("CONFLICT ", done.stdout)
+        done = subprocess.run([sys.executable, "-I", script, "properties", str(src)],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("type=file", done.stdout)
+        self.assertIn("filesystem=", done.stdout)
+        done = subprocess.run([sys.executable, "-I", script, "search", str(base), "src", "--limit=1"],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len([l for l in done.stdout.splitlines() if l.startswith("RESULT ")]), 1)
+        done = subprocess.run([sys.executable, "-I", script, "copy"],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("ERROR ", done.stderr)
+        flag = base / "flag"
+        flag.write_text("1", encoding="utf-8")
+        env["VEIN_CANCEL_FILE"] = str(flag)
+        done = subprocess.run([sys.executable, "-I", script, "mkdir", str(base), "cancelada"],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(done.returncode, 2, (done.stdout, done.stderr))
+        self.assertIn("CANCELLED", done.stderr)
+        self.assertFalse((base / "cancelada").exists())
 
 
 
