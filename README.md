@@ -17,7 +17,7 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing: the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates. Prebuilt testing packages are still the published **v0.4.0** builds; build 0.5.0 from source with `bash test.sh`. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
+> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing: the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates. Prebuilt testing packages for this pre-alpha are on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha); the earlier v0.4.0 builds remain available. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
 
 ## What's new in 0.5.0 pre-alpha
 
@@ -58,15 +58,15 @@ Press **Enter** to navigate. The field selects all its text with **Ctrl+A** and 
 
 ## Quick start
 
-The latest published **testing** binaries for Linux are v0.4.0 on the [Releases page](https://github.com/clawside/vein-files/releases/tag/v0.4.0). The 0.5.0-pre-alpha source is built with `bash test.sh` until new packages are published:
+Prebuilt **testing** binaries for Linux are available on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha):
 
 | Package | Install / run |
 | --- | --- |
-| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.4.0-1.fc44.x86_64.rpm` |
-| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.4.0-1_amd64.deb` |
-| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.4.0-x86_64.AppImage && ./vein-files-0.4.0-x86_64.AppImage` |
+| Fedora x86_64 (`.rpm`) | `sudo dnf install ./vein-files-0.5.0-1.fc44.x86_64.rpm` |
+| Debian / Ubuntu amd64 (`.deb`) | `sudo apt install ./vein-files_0.5.0-1_amd64.deb` |
+| Linux x86_64 (`.AppImage`) | `chmod +x vein-files-0.5.0-x86_64.AppImage && ./vein-files-0.5.0-x86_64.AppImage` |
 
-These are early pre-alpha/testing builds. To compile 0.5.0-pre-alpha from source on Fedora with Wayland, install the dependencies first.
+These are early pre-alpha testing builds (AppImage metadata reports `0.5.0-pre-alpha`). To compile from source on Fedora with Wayland, install the dependencies first.
 
 | Component | Requirements |
 | --- | --- |
