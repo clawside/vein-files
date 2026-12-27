@@ -1,0 +1,279 @@
+namespace vein
+
+@derive(Copy)
+struct WorkerJob {
+    req_r: i32
+    res_w: i32
+}
+
+struct WCancel {
+    tab: u64 = 0u64
+    gen: u64 = 0u64
+}
+
+struct WState {
+    cancels: Vec<WCancel> = []
+}
+
+fn b64(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    std.enc.base64_str(bytes.view_of(), .Standard)
+}
+
+fn unb64(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let decoded: Vec<u8> = try { std.enc.base64_decode_vec(bytes.view_of(), .Standard)? } catch {
+        std.Malformed { .. } => []
+    }
+    std.text.from_utf8_lossy(decoded.view_of())
+}
+
+fn unb64_bytes(text: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    try { std.enc.base64_decode_vec(bytes.view_of(), .Standard)? } catch { std.Malformed { .. } => [] }
+}
+
+fn send_pipe_line(fd: i32, text: str) -> bool needs { std.os.Libc } {
+    if fd < 0i32 { return false }
+    let bytes = std.bytes.of_str(text)
+    try {
+        std.os.write_raw_all(fd, bytes.view_of())?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+fn w_tok(parts: Vec<str>, at: u64) -> str {
+    if at < parts.len() { parts[at].clone() } else { "" }
+}
+
+fn w_cancelled(w: WState, tab: u64, gen: u64) -> bool {
+    for c in w.cancels {
+        if c.tab == tab && gen < c.gen { return true }
+    }
+    false
+}
+
+fn w_register_cancel(mut w: WState, tab: u64, gen: u64) {
+    for i in 0..w.cancels.len() {
+        if w.cancels[i].tab == tab {
+            if gen > w.cancels[i].gen { w.cancels[i].gen = gen }
+            return
+        }
+    }
+    w.cancels.push(WCancel { tab, gen })
+}
+
+fn worker_list(res_w: i32, req: u64, tab: u64, gen: u64, hidden: bool, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w_cancelled(w, tab, gen) { return }
+    let entries = try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { .. } => {
+            send_pipe_line(res_w, "LIST_ERR ${req} ${tab} ${gen}\n")
+            return
+        }
+    }
+    let total = entries.len()
+    for dirs in [true, false] {
+        for e in entries {
+            if hidden || !e.name.starts_with(".") {
+                if (e.kind == .Dir) == dirs {
+                    let kind = if e.kind == .Dir { "D" } else if e.kind == .Symlink { "L" } else if e.kind == .File { "F" } else { "O" }
+                    if !send_pipe_line(res_w, "ENTRY ${req} ${kind} ${b64(e.name)}\n") { return }
+                }
+            }
+        }
+    }
+    let _ = send_pipe_line(res_w, "LIST_END ${req} ${tab} ${gen} ${total}\n")
+}
+
+fn worker_thumb(res_w: i32, req: u64, tab: u64, gen: u64, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w_cancelled(w, tab, gen) { return }
+    let bytes = try { std.sys.Fs.read_regular_bounded(path.clone(), 32u64 * 1024u64 * 1024u64)? } catch {
+        std.sys.IoError { .. } => {
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            return
+        }
+    }
+    let raw = bytes.view_of()
+    if raw.len() == 0u64 {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+        return
+    }
+    let caps = image.Caps { max_pixels: 24_000_000u64, max_chunks: 4096u64 }
+    let src = try { image.decode(raw, caps)? } catch {
+        _ => {
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            return
+        }
+    }
+    let sw = src.w.to_f32()
+    let sh = src.h.to_f32()
+    if sw <= 0.0 || sh <= 0.0 {
+        let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+        return
+    }
+    let scale = std.num.min<f32>(66.0 / sw, 50.0 / sh)
+    let ow = std.num.max<u32>(1u32, (sw * scale).to_u32())
+    let oh = std.num.max<u32>(1u32, (sh * scale).to_u32())
+    let resized = try { image.resize(src, ow, oh)? } catch {
+        _ => {
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            return
+        }
+    }
+    let pix = resized.pixels
+    let st = try { std.sys.Fs.stat(path)? } catch {
+        std.sys.IoError { .. } => {
+            let _ = send_pipe_line(res_w, "THUMB_ERR ${req} ${tab} ${gen}\n")
+            return
+        }
+    }
+    let enc = std.enc.base64_str(pix.view_of(), .Standard)
+    let _ = send_pipe_line(res_w, "THUMB_OK ${req} ${tab} ${gen} ${ow} ${oh} ${st.modified.ns} ${st.len} ${enc}\n")
+}
+
+fn worker_preview(res_w: i32, req: u64, tab: u64, gen: u64, mode: str, path: str, w: WState) needs { std.sys.Fs, std.os.Libc } {
+    if w_cancelled(w, tab, gen) { return }
+    if mode == "I" {
+        let bytes = try { std.sys.Fs.read_regular_bounded(path.clone(), 32u64 * 1024u64 * 1024u64)? } catch {
+            std.sys.IoError { .. } => {
+                let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} read_img\n")
+                return
+            }
+        }
+        let raw = bytes.view_of()
+        if raw.len() == 0u64 {
+            let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} read_img\n")
+            return
+        }
+        let caps = image.Caps { max_pixels: 24_000_000u64, max_chunks: 4096u64 }
+        let src = try { image.decode(raw, caps)? } catch {
+            _ => {
+                let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} decode_img\n")
+                return
+            }
+        }
+        let sw = src.w.to_f32()
+        let sh = src.h.to_f32()
+        if sw <= 0.0 || sh <= 0.0 {
+            let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} decode_img\n")
+            return
+        }
+        let scale = std.num.min<f32>(242.0 / sw, 300.0 / sh)
+        let ow = std.num.max<u32>(1u32, (sw * scale).to_u32())
+        let oh = std.num.max<u32>(1u32, (sh * scale).to_u32())
+        let resized = try { image.resize(src, ow, oh)? } catch {
+            _ => {
+                let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} resize_img\n")
+                return
+            }
+        }
+        let pix = resized.pixels
+        let enc = std.enc.base64_str(pix.view_of(), .Standard)
+        let _ = send_pipe_line(res_w, "PV_IMG ${req} ${tab} ${gen} ${ow} ${oh} ${src.w} ${src.h} ${enc}\n")
+    } else {
+        let bytes = try { std.sys.Fs.read_regular_bounded(path.clone(), 256u64 * 1024u64)? } catch {
+            std.sys.IoError { .. } => {
+                let _ = send_pipe_line(res_w, "PV_ERR ${req} ${tab} ${gen} read_txt\n")
+                return
+            }
+        }
+        let content = bytes.into_str_lossy()
+        let lines = std.text.split(content.clone(), "\n").len()
+        let enc = b64(content)
+        let _ = send_pipe_line(res_w, "PV_TXT ${req} ${tab} ${gen} ${lines} ${enc}\n")
+    }
+}
+
+fn helper_path() -> str needs { std.sys.Fs } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let base = std.path.parent(exe) ?? ""
+    if base == "" { return "" }
+    std.path.join(base, "vein_actions.py")
+}
+
+fn worker_net(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let helper = helper_path()
+    if helper == "" {
+        let _ = send_pipe_line(res_w, "NET ${req} \n")
+        return
+    }
+    let cmd = std.sys.command("/usr/bin/python3")
+    std.sys.arg(mut cmd, "-I")
+    std.sys.arg(mut cmd, helper)
+    std.sys.arg(mut cmd, "net-list")
+    let output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => {
+            let _ = send_pipe_line(res_w, "NET ${req} \n")
+            return
+        }
+    }
+    let text = if output.status is std.sys.Exit.Code { code: 0 } { output.stdout.clone() } else { "" }
+    let _ = send_pipe_line(res_w, "NET ${req} ${b64(text)}\n")
+}
+
+fn worker_boot(res_w: i32, req: u64) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let ok = usb_mount()
+    let _ = send_pipe_line(res_w, "BOOT_USB ${req} ${if ok { 1u64 } else { 0u64 }}\n")
+}
+
+fn worker_request(mut w: WState, res_w: i32, line: str) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let parts = std.text.split(line, " ")
+    let cmd = w_tok(parts, 0u64)
+    if cmd == "CANCEL" && parts.len() >= 3u64 {
+        w_register_cancel(mut w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64, std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64)
+    } else if cmd == "LIST" && parts.len() >= 6u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        let hidden = w_tok(parts, 4u64) == "1"
+        worker_list(res_w, req, tab, gen, hidden, unb64(w_tok(parts, 5u64)), w)
+    } else if cmd == "THUMB" && parts.len() >= 5u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        worker_thumb(res_w, req, tab, gen, unb64(w_tok(parts, 4u64)), w)
+    } else if cmd == "PREVIEW" && parts.len() >= 6u64 {
+        let req = std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64
+        let tab = std.num.parse_u64(w_tok(parts, 2u64)) ?? 0u64
+        let gen = std.num.parse_u64(w_tok(parts, 3u64)) ?? 0u64
+        worker_preview(res_w, req, tab, gen, w_tok(parts, 4u64), unb64(w_tok(parts, 5u64)), w)
+    } else if cmd == "NET" && parts.len() >= 2u64 {
+        worker_net(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
+    } else if cmd == "BOOT" && parts.len() >= 2u64 {
+        worker_boot(res_w, std.num.parse_u64(w_tok(parts, 1u64)) ?? 0u64)
+    }
+}
+
+fn worker_loop(req_r: i32, res_w: i32) needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let chunk: [u8; 8192] = [0; 8192]
+    let pending: Vec<u8> = []
+    let start: u64 = 0u64
+    let w = WState {}
+    loop {
+        let n: u64 = try { std.sys.read_raw(req_r, mut chunk)? } catch { std.os.Errno { .. } => 0u64 }
+        if n == 0u64 { break }
+        for i in 0..n { pending.push(chunk[i]) }
+        loop {
+            let nl: u64 = start
+            while nl < pending.len() && pending[nl] != 10u8 { nl += 1u64 }
+            if nl >= pending.len() { break }
+            let line = std.text.from_utf8_lossy(pending[start..nl])
+            worker_request(mut w, res_w, line)
+            start = nl + 1u64
+        }
+        if start == pending.len() {
+            pending.clear()
+            start = 0u64
+        } else if start >= 65536u64 {
+            let rest: Vec<u8> = []
+            for i in start..pending.len() { rest.push(pending[i]) }
+            pending.clear()
+            for b in rest { pending.push(b) }
+            start = 0u64
+        }
+    }
+}
+
+fn worker_main(move job: WorkerJob) -> () needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    worker_loop(job.req_r, job.res_w)
+}

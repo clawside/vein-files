@@ -1,6 +1,11 @@
 namespace vein
 
 fn context(i: u64, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Wheel { dy, .. } {
+        if e.mods.cmd || e.mods.ctrl { return .Pass }
+        if dy == 0.0 { return .Take }
+        return .Send(.Scroll(wheel_scroll(dy)))
+    }
     if e.kind is .Down { button: .Right, .. } {
         let x = (e.rect.x + e.x).to_u32()
         let y = (e.rect.y + e.y).to_u32()
@@ -83,10 +88,10 @@ fn apply_net_lines(mut s: State, out: str) {
             }
         }
     }
-    if uris.len() > 0u64 {
-        uris.push("@connect")
-        labels.push(txt(s.english, "Conectar…", "Connect…"))
-    }
+    // Manual server connection must remain available even when discovery
+    // finds no shares. Mounted shares are still hidden by refresh logic.
+    uris.push("@connect")
+    labels.push(txt(s.english, "Conectar…", "Connect…"))
     s.nets = move uris
     s.net_labels = move labels
 }

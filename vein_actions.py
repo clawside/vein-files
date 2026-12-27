@@ -1,15 +1,20 @@
 """Diálogos de escritorio para Vein Files en Linux."""
 import ctypes
+import errno
 import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.parse
+import zipfile
 from gi.repository import Gio, GLib
 
 Gtk = None
@@ -27,6 +32,16 @@ def _gtk():
 ARCHIVE_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2")
 TAR_EXTS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2", ".tar")
 ISO_EXTS = (".iso", ".img")
+
+# Safety limits. They are module constants so regression tests can lower
+# them without having to create gigabyte fixtures.
+MAX_TRASH_INFO_BYTES = 64 * 1024
+MAX_ARCHIVE_FILES = 20000
+MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024
+MAX_ARCHIVE_RATIO = 1000
+EXTRACT_TIMEOUT = 120
+MOUNT_TIMEOUT = 25
+NETWORK_MOUNT_TIMEOUT = 20
 
 
 def is_spanish():
@@ -108,9 +123,12 @@ def usb_targets(text):
 
 
 def removable_targets():
-    done = subprocess.run(
-        ["lsblk", "-J", "-o", "NAME,PATH,TYPE,RM,TRAN,FSTYPE,LABEL,MOUNTPOINTS,HOTPLUG"],
-        capture_output=True, text=True, errors="replace")
+    try:
+        done = subprocess.run(
+            ["lsblk", "-J", "-o", "NAME,PATH,TYPE,RM,TRAN,FSTYPE,LABEL,MOUNTPOINTS,HOTPLUG"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
     if done.returncode != 0:
         return []
     return usb_targets(done.stdout)
@@ -127,8 +145,9 @@ def usb_mount(log=None):
         try:
             done = subprocess.run(
                 ["udisksctl", "mount", "-b", device, "--no-user-interaction"],
-                capture_output=True, text=True, errors="replace")
-        except OSError as exc:
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                timeout=20)
+        except (OSError, subprocess.SubprocessError) as exc:
             result["errors"].append((device, str(exc)))
             if log:
                 log.write("%s: %s\n" % (device, exc))
@@ -455,16 +474,22 @@ def mount_network_uri(uri, username="", password=None, domain=""):
     if password is not None:
         op.set_password(password)
     loop = GLib.MainLoop()
-    state = {"ok": False, "error": ""}
+    state = {"ok": False, "error": "", "finished": False, "timeout": False}
 
     def done(f, result):
+        if state["finished"]:
+            return
+        state["finished"] = True
+        if state["timeout"]:
+            loop.quit()
+            return
         try:
             f.mount_enclosing_volume_finish(result)
             state["ok"] = True
         except GLib.Error as exc:
             msg = exc.message or ""
             low = msg.lower()
-            if "already mounted" in low or "ya está montada" in low or "already mounted" in low:
+            if "already mounted" in low or "ya está montada" in low:
                 state["ok"] = True
             elif "cancel" in low or "cancelad" in low:
                 supplied["cancelled"] = True
@@ -472,15 +497,31 @@ def mount_network_uri(uri, username="", password=None, domain=""):
                 state["error"] = msg
         loop.quit()
 
+    def on_timeout():
+        if not state["finished"]:
+            state["timeout"] = True
+            state["finished"] = True
+            state["error"] = t("La conexión de red tardó demasiado.",
+                               "The network connection timed out.")
+            loop.quit()
+        return False
+
+    source = GLib.timeout_add_seconds(NETWORK_MOUNT_TIMEOUT, on_timeout)
     file.mount_enclosing_volume(Gio.MountMountFlags.NONE, op, None, done)
     loop.run()
+    if not state["timeout"]:
+        try:
+            GLib.source_remove(source)
+        except Exception:
+            pass
+    if state["timeout"]:
+        raise ValueError(state["error"])
     if supplied["cancelled"]:
         return False
     if not state["ok"]:
         raise ValueError(state["error"] or t("No se pudo conectar al recurso de red.",
                                              "Could not connect to the network resource."))
     return True
-
 
 def network_dialog():
     _gtk()
@@ -561,50 +602,477 @@ def confirm(title, detail, action_label):
     return accepted
 
 
+def _open_regular_fd(path):
+    if not isinstance(path, str) or not path or "\x00" in path or not os.path.isabs(path):
+        raise ValueError(t("La ruta del archivo no es válida.", "The file path is invalid."))
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError as exc:
+        raise ValueError(t("Selecciona un archivo regular, no un enlace simbólico.",
+                           "Select a regular file, not a symbolic link.")) from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(t("Selecciona un archivo regular.", "Select a regular file."))
+        return fd, st
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _validate_archive_name(name):
+    if not isinstance(name, str) or not name or "\x00" in name or "\\" in name:
+        raise ValueError(t("El archivo contiene una ruta no válida.",
+                           "The archive contains an invalid path."))
+    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
+        raise ValueError(t("El archivo contiene una ruta absoluta.",
+                           "The archive contains an absolute path."))
+    body = name[:-1] if name.endswith("/") else name
+    if not body:
+        raise ValueError(t("El archivo contiene una ruta no válida.",
+                           "The archive contains an invalid path."))
+    parts = []
+    for part in body.split("/"):
+        if part in ("", ".."):
+            raise ValueError(t("El archivo contiene una ruta que intenta salir del destino.",
+                               "The archive contains a path traversal entry."))
+        if part == ".":
+            continue  # common benign prefix such as ./file in tar archives
+        parts.append(part)
+    if not parts:
+        raise ValueError(t("El archivo contiene una ruta no válida.",
+                           "The archive contains an invalid path."))
+    return "/".join(parts)
+
+def _check_archive_limits(count, total, archive_size):
+    if count > MAX_ARCHIVE_FILES:
+        raise ValueError(t("El archivo contiene demasiados elementos.",
+                           "The archive contains too many entries."))
+    if total > MAX_ARCHIVE_BYTES:
+        raise ValueError(t("El archivo descomprimido es demasiado grande.",
+                           "The decompressed archive is too large."))
+    if archive_size > 0 and total > archive_size * MAX_ARCHIVE_RATIO:
+        raise ValueError(t("El archivo tiene una proporción de compresión insegura.",
+                           "The archive has an unsafe compression ratio."))
+
+
+def _validate_zip(zf, archive_size):
+    infos = zf.infolist()
+    if len(infos) > MAX_ARCHIVE_FILES:
+        raise ValueError(t("El archivo contiene demasiados elementos.",
+                           "The archive contains too many entries."))
+    accepted = []
+    seen = set()
+    total = 0
+    for info in infos:
+        body = _validate_archive_name(info.filename)
+        if body in seen:
+            raise ValueError(t("El archivo contiene una entrada duplicada: %s", "The archive contains a duplicate entry: %s") % body)
+        seen.add(body)
+        if info.flag_bits & 0x1:
+            raise ValueError(t("El archivo contiene una entrada cifrada.",
+                               "The archive contains an encrypted entry."))
+        mode = (info.external_attr >> 16) & 0xFFFF
+        ftype = stat.S_IFMT(mode)
+        if ftype not in (0, stat.S_IFREG, stat.S_IFDIR):
+            raise ValueError(t("El archivo contiene enlaces o archivos especiales.",
+                               "The archive contains links or special files."))
+        if info.is_dir():
+            if ftype == stat.S_IFREG:
+                raise ValueError(t("El archivo contiene un tipo de entrada no válido.",
+                                   "The archive contains an invalid entry type."))
+            accepted.append((info, body, True))
+            continue
+        if ftype == stat.S_IFDIR:
+            raise ValueError(t("El archivo contiene un tipo de entrada no válido.",
+                               "The archive contains an invalid entry type."))
+        size = info.file_size
+        if size < 0:
+            raise ValueError(t("El archivo contiene un tamaño no válido.",
+                               "The archive contains an invalid size."))
+        total += size
+        _check_archive_limits(len(accepted) + 1, total, archive_size)
+        accepted.append((info, body, False))
+    return accepted, total
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError(t("No se pudo escribir el archivo extraído.",
+                            "Could not write the extracted file."))
+        view = view[written:]
+
+
+def _extract_zip_fd(fd, dest, archive_size):
+    os.lseek(fd, 0, os.SEEK_SET)
+    stream = os.fdopen(os.dup(fd), "rb")
+    try:
+        zf = zipfile.ZipFile(stream)
+        try:
+            accepted, _declared = _validate_zip(zf, archive_size)
+            written = 0
+            for info, body, is_dir in accepted:
+                out = os.path.join(dest, *body.split("/"))
+                if is_dir:
+                    os.makedirs(out, mode=0o700, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_CLOEXEC", 0))
+                out_fd = os.open(out, flags, 0o600)
+                try:
+                    with zf.open(info, "r") as src:
+                        while True:
+                            chunk = src.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            written += len(chunk)
+                            _check_archive_limits(len(accepted), written, archive_size)
+                            _write_all(out_fd, chunk)
+                    mode = ((info.external_attr >> 16) & 0o777) or 0o644
+                    os.fchmod(out_fd, mode)
+                finally:
+                    os.close(out_fd)
+        finally:
+            zf.close()
+    finally:
+        stream.close()
+
+
+def _validate_tar(tf, archive_size):
+    accepted = []
+    seen = set()
+    total = 0
+    count = 0
+    for member in tf:
+        body = _validate_archive_name(member.name)
+        if body in seen:
+            raise ValueError(t("El archivo contiene una entrada duplicada: %s", "The archive contains a duplicate entry: %s") % body)
+        seen.add(body)
+        if (member.issym() or member.islnk() or member.ischr() or member.isblk()
+                or member.isfifo() or member.isdev() or getattr(member, "issparse", lambda: False)()):
+            raise ValueError(t("El archivo contiene enlaces o archivos especiales.",
+                               "The archive contains links or special files."))
+        if not (member.isfile() or member.isdir()):
+            raise ValueError(t("El archivo contiene un tipo de entrada no válido.",
+                               "The archive contains an invalid entry type."))
+        if member.isdir():
+            accepted.append((member, body, True))
+            continue
+        if member.size < 0:
+            raise ValueError(t("El archivo contiene un tamaño no válido.",
+                               "The archive contains an invalid size."))
+        total += member.size
+        count += 1
+        _check_archive_limits(count, total, archive_size)
+        accepted.append((member, body, False))
+    return accepted, total
+
+
+def _extract_tar_fd(fd, dest, archive_size):
+    # First pass validates every entry from one descriptor.
+    os.lseek(fd, 0, os.SEEK_SET)
+    stream = os.fdopen(os.dup(fd), "rb")
+    try:
+        tf = tarfile.open(fileobj=stream, mode="r:*")
+        try:
+            _validate_tar(tf, archive_size)
+        finally:
+            tf.close()
+    finally:
+        stream.close()
+    # Second pass extracts and re-validates every member.
+    os.lseek(fd, 0, os.SEEK_SET)
+    stream = os.fdopen(os.dup(fd), "rb")
+    try:
+        tf = tarfile.open(fileobj=stream, mode="r:*")
+        try:
+            seen = set()
+            files_written = 0
+            written = 0
+            for member in tf:
+                body = _validate_archive_name(member.name)
+                if body in seen:
+                    raise ValueError(t("El archivo contiene una entrada duplicada: %s",
+                                       "The archive contains a duplicate entry: %s") % body)
+                seen.add(body)
+                if (member.issym() or member.islnk() or member.ischr() or member.isblk()
+                        or member.isfifo() or member.isdev()
+                        or getattr(member, "issparse", lambda: False)()):
+                    raise ValueError(t("El archivo contiene enlaces o archivos especiales.",
+                                       "The archive contains links or special files."))
+                out = os.path.join(dest, *body.split("/"))
+                if member.isdir():
+                    os.makedirs(out, mode=0o700, exist_ok=True)
+                    continue
+                if not member.isfile():
+                    raise ValueError(t("El archivo contiene un tipo de entrada no válido.",
+                                       "The archive contains an invalid entry type."))
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                         | getattr(os, "O_CLOEXEC", 0))
+                out_fd = os.open(out, flags, 0o600)
+                try:
+                    src = tf.extractfile(member)
+                    if src is None:
+                        raise ValueError(t("No se pudo leer una entrada del archivo.",
+                                           "Could not read an archive entry."))
+                    with src:
+                        while True:
+                            chunk = src.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            written += len(chunk)
+                            _check_archive_limits(files_written + 1, written, archive_size)
+                            _write_all(out_fd, chunk)
+                    files_written += 1
+                    _check_archive_limits(files_written, written, archive_size)
+                    mode = stat.S_IMODE(member.mode) & 0o777
+                    os.fchmod(out_fd, mode or 0o644)
+                finally:
+                    os.close(out_fd)
+        finally:
+            tf.close()
+    finally:
+        stream.close()
+
+
+def _run_7z(args, fd, timeout):
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+    except OSError:
+        pass
+    archive_arg = "/proc/self/fd/%d" % fd
+    cmd = ["7z"] + args + [archive_arg]
+    try:
+        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              errors="replace", timeout=timeout, pass_fds=(fd,))
+    except FileNotFoundError as exc:
+        raise ValueError(t("Falta la herramienta 7z para este formato.",
+                           "The 7z tool is required for this format.")) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(t("La operación con el archivo tardó demasiado.",
+                           "The archive operation timed out.")) from exc
+    except OSError as exc:
+        raise ValueError(str(exc)) from exc
+    return done
+
+
+def _parse_7z_listing(stdout):
+    entries = []
+    in_entries = False
+    current = None
+    for raw in stdout.splitlines():
+        line = raw.rstrip("\r")
+        if line.startswith("----------"):
+            in_entries = True
+            continue
+        if not in_entries:
+            continue
+        if line.startswith("Path = "):
+            if current is not None:
+                entries.append(current)
+                if len(entries) > MAX_ARCHIVE_FILES:
+                    raise ValueError(t("El archivo contiene demasiados elementos.",
+                                       "The archive contains too many entries."))
+            current = {"path": line[7:], "size": 0, "packed": 0, "attr": "", "link": "",
+                       "encrypted": False}
+        elif current is not None:
+            if line.startswith("Size = "):
+                try:
+                    current["size"] = int(line[7:].strip() or "0")
+                except ValueError:
+                    raise ValueError(t("El listado del archivo no es válido.",
+                                       "The archive listing is invalid."))
+            elif line.startswith("Packed Size = "):
+                try:
+                    current["packed"] = int(line[14:].strip() or "0")
+                except ValueError:
+                    current["packed"] = 0
+            elif line.startswith("Attributes = "):
+                current["attr"] = line[13:].strip()
+            elif line.startswith("Symbolic Link = "):
+                current["link"] = line[16:].strip()
+            elif line.startswith("Encrypted = "):
+                current["encrypted"] = line[12:].strip() == "+"
+    if current is not None:
+        entries.append(current)
+    return entries
+
+
+def _validate_7z_entries(entries, archive_size):
+    if not entries:
+        raise ValueError(t("El archivo no contiene elementos válidos.",
+                           "The archive contains no valid entries."))
+    accepted = []
+    seen = set()
+    total = 0
+    count = 0
+    for entry in entries:
+        name = entry["path"]
+        body = _validate_archive_name(name)
+        if body in seen:
+            raise ValueError(t("El archivo contiene una entrada duplicada: %s",
+                               "The archive contains a duplicate entry: %s") % body)
+        seen.add(body)
+        if entry["encrypted"]:
+            raise ValueError(t("El archivo contiene una entrada cifrada.",
+                               "The archive contains an encrypted entry."))
+        if entry["link"]:
+            raise ValueError(t("El archivo contiene enlaces o archivos especiales.",
+                               "The archive contains links or special files."))
+        mode_token = None
+        for token in entry["attr"].split():
+            if len(token) >= 10 and re.match(r"^[dlbcps-][rwxStTs-]{9}$", token):
+                mode_token = token
+        if mode_token and mode_token[0] not in "-d":
+            raise ValueError(t("El archivo contiene enlaces o archivos especiales.",
+                               "The archive contains links or special files."))
+        size = entry["size"]
+        if size < 0:
+            raise ValueError(t("El archivo contiene un tamaño no válido.",
+                               "The archive contains an invalid size."))
+        total += size
+        if not name.endswith("/") and (mode_token is None or mode_token[0] == "-"):
+            count += 1
+            _check_archive_limits(count, total, archive_size)
+        accepted.append(entry)
+    _check_archive_limits(count, total, archive_size)
+    return accepted, total
+
+
+def _audit_extracted_tree(dest, max_files, max_bytes):
+    count = 0
+    total = 0
+    for root, dirs, files in os.walk(dest, followlinks=False):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+                raise ValueError(t("La extracción produjo enlaces o archivos especiales.",
+                                   "Extraction produced links or special files."))
+            if stat.S_ISREG(st.st_mode):
+                count += 1
+                total += st.st_size
+                if count > max_files or total > max_bytes:
+                    raise ValueError(t("La extracción excedió los límites de recursos.",
+                                       "Extraction exceeded resource limits."))
+    return count, total
+
+
+def _list_7z_fd(fd):
+    done = _run_7z(["l", "-slt"], fd, EXTRACT_TIMEOUT)
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()[-3:]
+        raise ValueError("\n".join(detail) or t("No se pudo inspeccionar el archivo.",
+                                                "Could not inspect the archive."))
+    return _parse_7z_listing(done.stdout or "")
+
+
+def _extract_7z_fd(fd, dest):
+    done = _run_7z(["x", "-y", "-aos", "-bd", "-bso0", "-bsp0", "-o" + dest], fd, EXTRACT_TIMEOUT)
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()[-4:]
+        raise ValueError("\n".join(detail) or t("La herramienta de extracción falló.",
+                                                "The extraction tool failed."))
+
+
+def _create_unique_extract_dir(base):
+    for n in range(1, 100000):
+        dest = base if n == 1 else "%s (%d)" % (base, n)
+        try:
+            os.mkdir(dest, 0o700)
+            return dest
+        except FileExistsError:
+            continue
+    raise ValueError(t("No se pudo crear una carpeta nueva para extraer.",
+                       "Could not create a new extraction folder."))
+
+
 def extract_archive(path):
     if not is_archive(path):
         raise ValueError(t("Este archivo no es un formato de archivo compatible.",
                            "This file is not a supported archive format."))
-    dest = unique_dir(os.path.join(os.path.dirname(path), stem(path)))
-    if not confirm(t("¿Extraer este archivo?", "Extract this archive?"),
-                   "%s\n→ %s" % (os.path.basename(path), dest),
-                   t("Extraer", "Extract")):
-        return False
-    os.makedirs(dest, exist_ok=True)
-    low = path.lower()
-    if low.endswith(".zip"):
-        cmd = ["unzip", "-q", "-o", path, "-d", dest]
-    elif low.endswith(".rar"):
-        cmd = ["unrar", "x", "-o+", "-inul", "-p-", path, dest + os.sep]
-    elif low.endswith(TAR_EXTS):
-        cmd = ["tar", "-xf", path, "-C", dest]
-    else:
-        cmd = ["7z", "x", "-y", "-bd", "-bso0", "-bsp0", "-o" + dest, path]
+    fd, st = _open_regular_fd(path)
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
-        if done.returncode != 0:
-            detail = (done.stderr or done.stdout or "").strip().splitlines()[-4:]
-            raise ValueError("\n".join(detail) or t("La herramienta de extracción falló.",
-                                                     "The extraction tool failed."))
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError(str(exc))
+        base = os.path.join(os.path.dirname(path), stem(path) or "extraido")
+        preview = unique_dir(base)
+        if not confirm(t("¿Extraer este archivo?", "Extract this archive?"),
+                       "%s\n→ %s" % (os.path.basename(path), preview),
+                       t("Extraer", "Extract")):
+            return False
+        dest = _create_unique_extract_dir(base)
+        low = path.lower()
+        try:
+            if low.endswith(".zip"):
+                _extract_zip_fd(fd, dest, st.st_size)
+            elif low.endswith(TAR_EXTS):
+                _extract_tar_fd(fd, dest, st.st_size)
+            elif low.endswith((".7z", ".rar", ".gz", ".xz", ".bz2")):
+                entries = _list_7z_fd(fd)
+                accepted, _total = _validate_7z_entries(entries, st.st_size)
+                _extract_7z_fd(fd, dest)
+                _audit_extracted_tree(dest, min(MAX_ARCHIVE_FILES, len(accepted) + 1000), MAX_ARCHIVE_BYTES)
+            else:
+                raise ValueError(t("Este archivo no es un formato de archivo compatible.",
+                                   "This file is not a supported archive format."))
+            _audit_extracted_tree(dest, MAX_ARCHIVE_FILES, MAX_ARCHIVE_BYTES)
+        except Exception:
+            try:
+                shutil.rmtree(dest)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(fd)
     notify(t("Archivo extraído", "Archive extracted"), dest)
     return True
 
 
+def _loop_delete(device):
+    try:
+        subprocess.run(["udisksctl", "loop-delete", "-b", device, "--no-user-interaction"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def mount_iso(path):
-    done = subprocess.run(["udisksctl", "loop-setup", "-f", path, "-r", "--no-user-interaction"],
-                          capture_output=True, text=True, errors="replace")
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise ValueError(str(exc)) from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(t("Selecciona un archivo de imagen regular.",
+                           "Select a regular image file."))
+    try:
+        done = subprocess.run(
+            ["udisksctl", "loop-setup", "-f", path, "-r", "--no-user-interaction"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=MOUNT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc))
     out = (done.stdout or "") + (done.stderr or "")
     match = re.search(r"(/dev/loop\d+)", out)
     if done.returncode != 0 or not match:
         raise ValueError(out.strip() or t("No se pudo configurar el dispositivo de bucle.",
                                           "Could not set up the loop device."))
     device = match.group(1)
-    mounted = subprocess.run(["udisksctl", "mount", "-b", device, "--no-user-interaction"],
-                             capture_output=True, text=True, errors="replace")
+    try:
+        mounted = subprocess.run(
+            ["udisksctl", "mount", "-b", device, "--no-user-interaction"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=MOUNT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        _loop_delete(device)
+        raise ValueError(str(exc))
     mout = (mounted.stdout or "") + (mounted.stderr or "")
     if mounted.returncode != 0:
+        _loop_delete(device)
         raise ValueError(mout.strip() or t("No se pudo montar la imagen.", "Could not mount the image."))
     where = re.search(r"\bat\s+(.+?)\.?\s*$", mout, re.MULTILINE)
     point = where.group(1).strip() if where else device
@@ -612,30 +1080,38 @@ def mount_iso(path):
     return True
 
 
-def mount_appimage(path):
-    if not os.access(path, os.X_OK):
-        os.chmod(path, os.stat(path).st_mode | 0o111)
-    log = tempfile.NamedTemporaryFile(prefix="vein-file-mount-", delete=False)
-    proc = subprocess.Popen([path, "--appimage-mount"], stdin=subprocess.DEVNULL,
-                            stdout=log, stderr=subprocess.DEVNULL, start_new_session=True)
-    point = ""
-    for _ in range(80):
-        time.sleep(0.1)
+def inspect_appimage(path):
+    """Inspect an AppImage read-only as data. Never chmods or executes it."""
+    fd, st = _open_regular_fd(path)
+    try:
         try:
-            with open(log.name, "r", errors="replace") as fh:
-                text = fh.read().strip()
-        except OSError:
-            text = ""
-        if text:
-            point = text.splitlines()[0].strip()
-            break
-        if proc.poll() is not None:
-            break
-    if not point or not os.path.isdir(point):
-        raise ValueError(t("No se pudo montar el AppImage. Comprueba FUSE y que el archivo sea válido.",
-                           "Could not mount the AppImage. Check FUSE and that the file is valid."))
-    notify(t("AppImage montado", "AppImage mounted"), point)
-    return True
+            header = os.pread(fd, 16, 0)
+        except (AttributeError, OSError) as exc:
+            raise ValueError(t("No se pudo leer el AppImage.", "Could not read the AppImage.")) from exc
+        if len(header) < 11 or header[:4] != b"\x7fELF" or header[8:10] != b"AI" or header[10] not in (1, 2):
+            raise ValueError(t("El archivo no parece un AppImage válido.",
+                               "The file does not look like a valid AppImage."))
+        entries = _list_7z_fd(fd)
+        accepted, total = _validate_7z_entries(entries, st.st_size)
+        names = sorted({entry["path"].rstrip("/") for entry in accepted})
+        shown = "\n".join(names[:8]) + ("\n…" if len(names) > 8 else "")
+        summary = t("Inspeccionado sin ejecutar ni conceder permisos.\n%d entradas · %.2f MiB\n%s",
+                    "Inspected without executing or granting permissions.\n%d entries · %.2f MiB\n%s") % (
+                        len(accepted), total / (1024.0 * 1024.0), shown)
+        notify(t("Contenido del AppImage", "AppImage contents"), summary)
+        return True
+    finally:
+        os.close(fd)
+
+def _renameat2(src, dst, src_dir_fd=-100, dst_dir_fd=-100):
+    """Atomic rename that refuses to replace an existing destination."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fn = libc.renameat2
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    fn.restype = ctypes.c_int
+    if fn(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), src, None, dst)
 
 
 def rename(path, name):
@@ -646,69 +1122,388 @@ def rename(path, name):
     if path == target:
         return
     # RENAME_NOREPLACE impide sustituir incluso un enlace simbólico roto.
-    fn = ctypes.CDLL(None, use_errno=True).renameat2
-    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    if fn(-100, os.fsencode(path), -100, os.fsencode(target), 1):
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err), target)
+    _renameat2(path, target)
 
 
-def _trash_layout(path):
-    path = path.rstrip("/")
-    parent = os.path.dirname(path)
-    if os.path.basename(parent) == "files":
-        root = os.path.dirname(parent)
-        return path, root
-    if os.path.basename(path) == "files":
-        return path, parent
-    raise ValueError(t("Este elemento no está en la Papelera.",
-                       "This item is not in the Trash."))
+def _home_trash_root():
+    base = (os.environ.get("XDG_DATA_HOME")
+            or os.path.join(os.path.expanduser("~"), ".local", "share"))
+    return os.path.normpath(os.path.abspath(os.path.join(base, "Trash")))
 
 
-def _trash_info(path, root):
-    return os.path.join(root, "info", os.path.basename(path.rstrip("/")) + ".trashinfo")
+def _is_mount(path):
+    return os.path.ismount(path)
+
+
+def _lstat_dir_no_symlink(path, label):
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise ValueError(t("%s no está disponible." % label,
+                           "%s is not available." % label)) from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise ValueError(t("%s no es una carpeta válida." % label,
+                           "%s is not a valid directory." % label))
+    return st
+
+
+def _real_dir_no_symlink(path, label):
+    st = _lstat_dir_no_symlink(path, label)
+    if os.path.realpath(path) != os.path.normpath(path):
+        raise ValueError(t("%s no puede pasar por enlaces simbólicos." % label,
+                           "%s must not traverse symbolic links." % label))
+    return st
+
+
+def _authorize_trash_root(root):
+    root = os.path.normpath(root)
+    home = _home_trash_root()
+    if root == home:
+        _real_dir_no_symlink(home, "Trash")
+        return "/"
+    uid = os.geteuid()
+    parent = os.path.dirname(root)
+    base = os.path.basename(root)
+    if base == ".Trash-%d" % uid:
+        st = _real_dir_no_symlink(root, "Trash")
+        if st.st_uid != uid:
+            raise ValueError(t("La Papelera externa pertenece a otro usuario.",
+                               "The external Trash belongs to another user."))
+        topdir = parent
+    elif base == str(uid) and os.path.basename(parent) == ".Trash":
+        shared = parent
+        sst = _real_dir_no_symlink(shared, ".Trash")
+        if not (sst.st_mode & stat.S_ISVTX) or not (sst.st_mode & stat.S_IWOTH):
+            raise ValueError(t("La carpeta .Trash compartida no es válida.",
+                               "The shared .Trash directory is not valid."))
+        st = _real_dir_no_symlink(root, "Trash")
+        if st.st_uid != uid:
+            raise ValueError(t("La Papelera externa pertenece a otro usuario.",
+                               "The external Trash belongs to another user."))
+        topdir = os.path.dirname(shared)
+    else:
+        raise ValueError(t("La ruta no pertenece a una Papelera autorizada.",
+                           "The path does not belong to an authorized Trash."))
+    if os.path.realpath(topdir) != os.path.normpath(topdir) or not _is_mount(topdir):
+        raise ValueError(t("La Papelera externa debe estar en un punto de montaje.",
+                           "An external Trash must live at a mount point."))
+    return topdir
+
+
+def _trash_layout(path, allow_root=False):
+    """Validate an item (or the files directory) and return its Trash context.
+
+    Returns (files_dir, root, info_dir, topdir, item_name). item_name is empty
+    only when allow_root is true and path is the Trash ``files`` directory.
+    """
+    if not isinstance(path, str) or "\x00" in path:
+        raise ValueError(t("Ruta de Papelera no válida.", "Invalid Trash path."))
+    cleaned = path.rstrip("/") or "/"
+    if not os.path.isabs(cleaned) or os.path.normpath(cleaned) != cleaned:
+        raise ValueError(t("La ruta de la Papelera no está normalizada.",
+                           "The Trash path is not normalized."))
+    if os.path.basename(cleaned) == "files":
+        if not allow_root:
+            raise ValueError(t("Este elemento no está en la Papelera.",
+                               "This item is not in the Trash."))
+        files = cleaned
+        item_name = ""
+    else:
+        files = os.path.dirname(cleaned)
+        item_name = os.path.basename(cleaned)
+        if os.path.basename(files) != "files" or not item_name or item_name in (".", ".."):
+            raise ValueError(t("Este elemento no está en la Papelera.",
+                               "This item is not in the Trash."))
+    root = os.path.dirname(files)
+    topdir = _authorize_trash_root(root)
+    _real_dir_no_symlink(root, "Trash")
+    _real_dir_no_symlink(files, "Trash files")
+    info = os.path.join(root, "info")
+    _real_dir_no_symlink(info, "Trash info")
+    return files, root, info, topdir, item_name
+
+
+def _trash_info_path(info_dir, name):
+    if not name or "/" in name or "\x00" in name or name in (".", ".."):
+        raise ValueError(t("Nombre de elemento inválido en la Papelera.",
+                           "Invalid trash item name."))
+    return os.path.join(info_dir, name + ".trashinfo")
+
+
+def _read_bounded_regular(path, limit):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise ValueError(t("El metadato de la Papelera no está disponible.",
+                           "Trash metadata is not available.")) from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(t("El metadato de la Papelera no es un archivo regular.",
+                               "Trash metadata is not a regular file."))
+        if st.st_size > limit:
+            raise ValueError(t("El metadato de la Papelera es demasiado grande.",
+                               "Trash metadata is too large."))
+        out = bytearray()
+        while True:
+            chunk = os.read(fd, min(8192, limit + 1 - len(out)))
+            if not chunk:
+                break
+            out.extend(chunk)
+            if len(out) > limit:
+                raise ValueError(t("El metadato de la Papelera es demasiado grande.",
+                                   "Trash metadata is too large."))
+        return bytes(out)
+    finally:
+        os.close(fd)
+
+
+def _decode_trash_path(raw):
+    if not raw:
+        raise ValueError(t("El metadato de la Papelera no tiene ruta original.",
+                           "The Trash metadata has no original path."))
+    i = 0
+    while i < len(raw):
+        if raw[i] == "%":
+            if i + 2 >= len(raw) or not re.match(r"^[0-9A-Fa-f]{2}$", raw[i + 1:i + 3]):
+                raise ValueError(t("Ruta codificada inválida en la Papelera.",
+                                   "Invalid encoded path in Trash metadata."))
+            i += 3
+        else:
+            i += 1
+    try:
+        decoded = urllib.parse.unquote_to_bytes(raw).decode("utf-8")
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(t("Ruta original inválida en la Papelera.",
+                           "Invalid original path in Trash metadata.")) from exc
+    if not decoded or "\x00" in decoded:
+        raise ValueError(t("Ruta original inválida en la Papelera.",
+                           "Invalid original path in Trash metadata."))
+    return decoded
+
+
+def _is_within(path, parent):
+    try:
+        return os.path.commonpath([os.path.normpath(path), os.path.normpath(parent)]) == os.path.normpath(parent)
+    except ValueError:
+        return False
+
+
+def _check_restore_destination(dest, topdir):
+    home_root = _home_trash_root()
+    if dest == "/" or (topdir != "/" and dest == topdir):
+        raise ValueError(t("La ruta original de la Papelera no es válida.",
+                           "The original Trash path is invalid."))
+    if _is_within(dest, home_root):
+        raise ValueError(t("No se puede restaurar dentro de la Papelera.",
+                           "Refusing to restore inside a Trash directory."))
+    parts = [part for part in dest.split("/") if part]
+    if any(part == ".Trash" or part.startswith(".Trash-") for part in parts):
+        raise ValueError(t("No se puede restaurar dentro de una Papelera.",
+                           "Refusing to restore inside a Trash directory."))
+    if topdir != "/" and not _is_within(dest, topdir):
+        raise ValueError(t("El destino queda fuera del dispositivo original.",
+                           "The destination is outside the original device."))
+    parent = os.path.dirname(dest)
+    ancestor = parent
+    while ancestor and not os.path.lexists(ancestor):
+        nxt = os.path.dirname(ancestor)
+        if nxt == ancestor:
+            break
+        ancestor = nxt
+    if ancestor:
+        real = os.path.realpath(ancestor)
+        if topdir != "/" and not _is_within(real, topdir):
+            raise ValueError(t("El destino sale del dispositivo original.",
+                               "The destination escapes the original device."))
+        if _is_within(real, home_root):
+            raise ValueError(t("No se puede restaurar dentro de la Papelera.",
+                               "Refusing to restore inside a Trash directory."))
+        if real != os.path.normpath(ancestor):
+            raise ValueError(t("El destino atraviesa un enlace simbólico.",
+                               "The destination traverses a symbolic link."))
 
 
 def trash_original(path):
-    path, root = _trash_layout(path)
-    info = _trash_info(path, root)
+    files, _root, info_dir, topdir, name = _trash_layout(path)
+    if not name:
+        raise ValueError(t("Este elemento no está en la Papelera.",
+                           "This item is not in the Trash."))
+    data = _read_bounded_regular(_trash_info_path(info_dir, name), MAX_TRASH_INFO_BYTES)
     try:
-        with open(info, "r", encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        raise ValueError(t("Falta el metadato de la Papelera para este elemento.",
-                           "Trash metadata is missing for this item."))
-    for line in text.splitlines():
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(t("Metadato de la Papelera inválido.",
+                           "Invalid Trash metadata.")) from exc
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines or lines[0].strip() != "[Trash Info]":
+        raise ValueError(t("Metadato de la Papelera inválido.",
+                           "Invalid Trash metadata."))
+    raw = None
+    for line in lines[1:]:
         if line.startswith("Path="):
-            raw = line[5:].strip()
-            return urllib.parse.unquote(raw)
-    raise ValueError(t("El metadato de la Papelera no tiene una ruta original.",
-                       "The Trash metadata has no original path."))
+            raw = line[5:]
+            break
+    if raw is None:
+        raise ValueError(t("El metadato de la Papelera no tiene una ruta original.",
+                           "The Trash metadata has no original path."))
+    decoded = _decode_trash_path(raw)
+    if decoded.startswith("/"):
+        parts = decoded[1:].split("/")
+    else:
+        parts = decoded.split("/")
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(t("Ruta original inválida en la Papelera.",
+                           "Invalid original path in Trash metadata."))
+    if decoded.startswith("/"):
+        dest = os.path.normpath(decoded)
+    else:
+        dest = os.path.normpath(os.path.join(topdir, decoded))
+    _check_restore_destination(dest, topdir)
+    return dest
 
 
 def _delete_path(path):
-    if os.path.islink(path) or not os.path.isdir(path):
-        os.unlink(path)
-    else:
+    st = os.lstat(path)
+    if stat.S_ISDIR(st.st_mode):
+        # shutil.rmtree uses fd-based deletion on Linux and refuses symlinks.
         shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
+def _open_restore_parent(dest, topdir):
+    _check_restore_destination(dest, topdir)
+    parent = os.path.dirname(dest)
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(t("No se pudo crear la carpeta de destino.",
+                           "Could not create the destination folder.")) from exc
+    # Re-check after creating missing components: a symlink may have appeared.
+    _check_restore_destination(dest, topdir)
+    if os.path.realpath(parent) != os.path.normpath(parent):
+        raise ValueError(t("El destino atraviesa un enlace simbólico.",
+                           "The destination traverses a symbolic link."))
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(parent, flags)
+    except OSError as exc:
+        raise ValueError(t("No se pudo abrir la carpeta de destino.",
+                           "Could not open the destination folder.")) from exc
+    return fd, os.path.basename(dest)
+
+
+def _unlink_trash_info(info_dir, name):
+    try:
+        info_fd = os.open(info_dir, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return
+    try:
+        os.unlink(name + ".trashinfo", dir_fd=info_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(info_fd)
+
+
+def _copy_tree_to(dir_fd, name, src_path, topdir):
+    """Copy src_path to a NEW entry `name` under dir_fd without following links."""
+    st = os.lstat(src_path)
+    mode = stat.S_IMODE(st.st_mode) & 0o777
+    if stat.S_ISREG(st.st_mode):
+        out_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600, dir_fd=dir_fd)
+        try:
+            in_fd = os.open(src_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+            try:
+                while True:
+                    chunk = os.read(in_fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    os.write(out_fd, chunk)
+            finally:
+                os.close(in_fd)
+            os.fchmod(out_fd, mode or 0o644)
+        finally:
+            os.close(out_fd)
+    elif stat.S_ISLNK(st.st_mode):
+        target = os.readlink(src_path)
+        os.symlink(target, name, dir_fd=dir_fd)
+    elif stat.S_ISDIR(st.st_mode):
+        os.mkdir(name, 0o700, dir_fd=dir_fd)
+        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+        try:
+            with os.scandir(src_path) as entries:
+                for entry in entries:
+                    _copy_tree_to(child_fd, entry.name, entry.path, topdir)
+        finally:
+            os.close(child_fd)
+        os.chmod(name, mode or 0o755, dir_fd=dir_fd)
+    else:
+        raise ValueError(t("La Papelera contiene un tipo de archivo no soportado.",
+                           "The Trash contains an unsupported file type."))
+
+
+def _remove_entry_at(parent_fd, name):
+    st = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    if stat.S_ISDIR(st.st_mode):
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+        except OSError:
+            return
+        try:
+            for child in os.listdir(fd):
+                _remove_entry_at(fd, child)
+            os.rmdir(name, dir_fd=parent_fd)
+        finally:
+            os.close(fd)
+    else:
+        os.unlink(name, dir_fd=parent_fd)
 
 
 def _restore_one(path):
+    files, _root, info_dir, topdir, name = _trash_layout(path)
+    if not name:
+        raise ValueError(t("Este elemento no está en la Papelera.",
+                           "This item is not in the Trash."))
     dest = trash_original(path)
-    if not os.path.isabs(dest):
-        raise ValueError(t("La ruta original de la Papelera no es válida.",
-                           "The original Trash path is invalid."))
-    if os.path.lexists(dest):
-        raise ValueError(t("Ya existe un elemento en %s", "An item already exists at %s") % dest)
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    src_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    src_fd = os.open(files, src_flags)
     try:
-        os.rename(path, dest)
-    except OSError:
-        shutil.move(path, dest)
-    try:
-        os.unlink(_trash_info(path, _trash_layout(path)[1]))
-    except OSError:
-        pass
+        # Ensure the item really is a direct child of the validated files dir.
+        src_st = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
+        if not (stat.S_ISREG(src_st.st_mode) or stat.S_ISDIR(src_st.st_mode)
+                or stat.S_ISLNK(src_st.st_mode)):
+            raise ValueError(t("La Papelera contiene un tipo de archivo no soportado.",
+                               "The Trash contains an unsupported file type."))
+        dest_fd, dest_name = _open_restore_parent(dest, topdir)
+        try:
+            try:
+                _renameat2(name, dest_name, src_fd, dest_fd)
+            except OSError as exc:
+                if exc.errno == errno.EEXIST:
+                    raise ValueError(t("Ya existe un elemento en %s", "An item already exists at %s") % dest) from exc
+                if exc.errno not in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+                # Cross-device restore: copy to a private temp entry in the
+                # destination parent, then atomically link it without replace.
+                tmp = ".vein-restore-" + secrets.token_hex(8)
+                try:
+                    _copy_tree_to(dest_fd, tmp, os.path.join(files, name), topdir)
+                    _renameat2(tmp, dest_name, dest_fd, dest_fd)
+                except Exception:
+                    try:
+                        _remove_entry_at(dest_fd, tmp)
+                    except OSError:
+                        pass
+                    raise
+                _remove_entry_at(src_fd, name)
+        finally:
+            os.close(dest_fd)
+    finally:
+        os.close(src_fd)
+    _unlink_trash_info(info_dir, name)
     return dest
 
 
@@ -719,48 +1514,72 @@ def restore_item(path):
 
 
 def delete_item(path):
+    files, _root, info_dir, _topdir, name = _trash_layout(path)
+    if not name:
+        raise ValueError(t("Este elemento no está en la Papelera.",
+                           "This item is not in the Trash."))
     if not confirm(t("¿Eliminar definitivamente este elemento?",
                      "Delete this item permanently?"), path,
                    t("Eliminar definitivamente", "Delete permanently")):
         return False
-    _, root = _trash_layout(path)
-    _delete_path(path)
+    flags = (os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_CLOEXEC", 0))
     try:
-        os.unlink(_trash_info(path, root))
-    except OSError:
-        pass
+        files_fd = os.open(files, flags)
+    except OSError as exc:
+        raise ValueError(t("La Papelera cambió durante la operación.",
+                           "The Trash changed during the operation.")) from exc
+    try:
+        _remove_entry_at(files_fd, name)
+    finally:
+        os.close(files_fd)
+    _unlink_trash_info(info_dir, name)
     notify(t("Elemento eliminado", "Item deleted"), path)
     return True
 
 
 def empty_trash(path):
-    files, root = _trash_layout(path)
+    files, _root, info_dir, _topdir, name = _trash_layout(path, allow_root=True)
+    if name:
+        raise ValueError(t("La ruta no es la carpeta de la Papelera.",
+                           "The path is not the Trash files folder."))
+    flags = (os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_CLOEXEC", 0))
     try:
-        entries = sorted(os.listdir(files))
-    except OSError:
-        entries = []
-    if not entries:
-        notify(t("La Papelera está vacía", "Trash is empty"))
-        return False
-    if not confirm(t("¿Vaciar la Papelera?", "Empty Trash?"),
-                   t("Se eliminarán %d elementos permanentemente." % len(entries),
-                     "%d items will be permanently deleted." % len(entries)),
-                   t("Vaciar Papelera", "Empty Trash")):
-        return False
-    for name in entries:
-        item = os.path.join(files, name)
-        if os.path.lexists(item):
-            _delete_path(item)
+        files_fd = os.open(files, flags)
+    except OSError as exc:
+        raise ValueError(t("La Papelera cambió durante la operación.",
+                           "The Trash changed during the operation.")) from exc
+    try:
         try:
-            os.unlink(os.path.join(root, "info", name + ".trashinfo"))
+            entries = sorted(os.listdir(files_fd))
         except OSError:
-            pass
+            entries = []
+        if not entries:
+            notify(t("La Papelera está vacía", "Trash is empty"))
+            return False
+        if not confirm(t("¿Vaciar la Papelera?", "Empty Trash?"),
+                       t("Se eliminarán %d elementos permanentemente." % len(entries),
+                         "%d items will be permanently deleted." % len(entries)),
+                       t("Vaciar Papelera", "Empty Trash")):
+            return False
+        for entry in entries:
+            try:
+                _remove_entry_at(files_fd, entry)
+            except FileNotFoundError:
+                pass
+            _unlink_trash_info(info_dir, entry)
+    finally:
+        os.close(files_fd)
     notify(t("Papelera vaciada", "Trash emptied"))
     return True
 
 
 def restore_all(path):
-    files, _root = _trash_layout(path)
+    files, _root, info_dir, _topdir, name = _trash_layout(path, allow_root=True)
+    if name:
+        raise ValueError(t("La ruta no es la carpeta de la Papelera.",
+                           "The path is not the Trash files folder."))
     try:
         entries = sorted(os.listdir(files))
     except OSError:
@@ -775,13 +1594,13 @@ def restore_all(path):
         return False
     restored = 0
     errors = []
-    for name in entries:
-        item = os.path.join(files, name)
+    for entry in entries:
+        item = os.path.join(files, entry)
         try:
             _restore_one(item)
             restored += 1
         except (OSError, ValueError) as exc:
-            errors.append("%s: %s" % (name, exc))
+            errors.append("%s: %s" % (entry, exc))
     detail = "\n".join(errors[-6:])
     if errors:
         notify(t("Recuperados %d de %d elementos" % (restored, len(entries)),
@@ -789,7 +1608,6 @@ def restore_all(path):
     else:
         notify(t("Elementos recuperados: %d" % restored, "Items restored: %d" % restored))
     return restored > 0
-
 
 def perform(op, path):
     _gtk()
@@ -807,11 +1625,11 @@ def perform(op, path):
         return extract_archive(path)
     if op == "mount":
         if is_appimage(path):
-            return mount_appimage(path)
+            return inspect_appimage(path)
         if is_iso(path):
             return mount_iso(path)
-        raise ValueError(t("Solo se pueden montar imágenes ISO y AppImage.",
-                           "Only ISO and AppImage images can be mounted."))
+        raise ValueError(t("Solo se pueden montar imágenes ISO; los AppImage se inspeccionan sin ejecutarse.",
+                           "Only ISO images can be mounted; AppImages are inspected without being executed."))
     if op == "edit":
         if not os.path.isfile(path):
             raise ValueError(t("Selecciona un archivo de texto.", "Select a text file."))

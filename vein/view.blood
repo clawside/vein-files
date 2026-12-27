@@ -11,6 +11,10 @@ fn mount_name(name: str) -> bool {
     name.ends_with(".iso") || name.ends_with(".img") || name.ends_with(".ISO") || name.ends_with(".IMG") || name.ends_with(".AppImage") || name.ends_with(".appimage")
 }
 
+fn appimage_name(name: str) -> bool {
+    name.ends_with(".AppImage") || name.ends_with(".appimage")
+}
+
 fn columns(w: f32, list: bool) -> u64 {
     if list || w < 210.0 { return 1 }
     let n = (w / 104.0).to_u64()
@@ -92,14 +96,29 @@ fn tile_glyph(mut v: ui.View<Msg>, s: State, e: std.sys.DirEntry, p: Palette, se
     glyph(mut v, e, p, selected)
 }
 
+fn row_tile_h(list: bool) -> f32 { if list { 40.0 } else { 110.0 } }
+
+fn row_step(list: bool) -> f32 { row_tile_h(list) + 6.0 }
+
+fn wheel_scroll(dy: f32) -> i32 {
+    let scaled = dy * 10.0
+    if scaled > 1000000.0 { 1000000 } else if scaled < -1000000.0 { -1000000 } else { scaled.to_i32() }
+}
+
+fn files_view_h(vh: f32, notice: bool, error: bool) -> f32 {
+    let gaps = (if notice { 32.0 } else { 0.0 }) + (if error { 32.0 } else { 0.0 })
+    let h = vh - 155.0 - gaps
+    if h < 48.0 { 48.0 } else { h }
+}
+
 fn tile(mut v: ui.View<Msg>, s: State, e: std.sys.DirEntry, i: u64, selected: bool, list: bool, cell: f32, p: Palette, english: bool, shown: str) {
     let st = v.style(ui.Style { radius: 4.0, bg: .Some(if selected { ink(p.active) } else { ui.Color.clear() }),
-        hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), animate: true, fade_enter: true, enter_dy: 4.0, transition: .Curve(ui.motion.SWIFT.enter) })
+        hover_bg: .Some(ink(p.hover)), pressed_bg: .Some(ink(p.active)), clip_children: true, animate: true, fade_enter: true, enter_dy: 4.0, transition: .Curve(ui.motion.SWIFT.enter) })
     let vein_st = v.style(ui.Style { bg: .Some(if selected { ink(p.accent) } else { ui.Color.clear() }), radius: 1.0, animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
     let ncolor = if selected { p.selected } else { p.muted }
     if list {
         let nlist = v.style(ui.Style { color: .Some(ink(ncolor)), hover_color: .Some(ink(p.fg)), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
-        v.row("entry${i}", ui.Box { w: .Fill, h: .Hug, style: st, align: .Center }) { mut v =>
+        v.row("entry${i}", ui.Box { w: .Fill, h: .Fixed(row_tile_h(true)), style: st, align: .Center }) { mut v =>
             v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(22.0), style: vein_st })
             v.row("inner${i}", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 8.0), gap: 10.0, align: .Center }) { mut v =>
                 v.describe(0u8, shown)
@@ -127,7 +146,7 @@ fn tile(mut v: ui.View<Msg>, s: State, e: std.sys.DirEntry, i: u64, selected: bo
         }
     } else {
         let ngrid = v.style(ui.Style { color: .Some(ink(ncolor)), hover_color: .Some(ink(p.fg)), text_align: .Some(.Center), font: ui.Font.sized(12.0, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
-        v.row("entry${i}", ui.Box { w: .Fixed(cell), h: .Hug, style: st, align: .Center }) { mut v =>
+        v.row("entry${i}", ui.Box { w: .Fixed(cell), h: .Fixed(row_tile_h(false)), style: st, align: .Center }) { mut v =>
             v.rect("vein", ui.Box { w: .Fixed(2.0), h: .Fixed(34.0), style: vein_st })
             v.col("body${i}", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 10.0) }) { mut v =>
                 v.describe(0u8, shown)
@@ -260,7 +279,7 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
         v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("toolbar", ui.Box { h: .Fixed(52.0), pad: ui.Insets.xy(20.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
                 if !wide { tool_button(mut v, "home", 0, txt(s.english, "Inicio", "Home"), .Place(0), p) }
-                let addr_line = ui.Color.from_rgb(0x34363E, 1.0)
+                let addr_line = ink(p.edge)
                 let addr_style = v.style(ui.Style { bg: .Some(ink(p.panel)), hover_bg: .Some(ink(p.panel)), pressed_bg: .Some(ink(p.panel)), border: .Some(addr_line), hover_border: .Some(ink(p.muted)), pressed_border: .Some(ink(p.muted)), color: .Some(ink(p.fg)), caret_ink: .Some(ink(p.fg)), radius: 6.0, pad: ui.Insets.xy(12.0, 6.0), font: ui.Font.sized(12.5, ui.FACE_MEDIUM), animate: true, transition: .Curve(ui.motion.SWIFT.enter) })
                 let addr_spec = ui.FieldSpec { w: .Fill, h: .Fixed(34.0), font: .Some(ui.Font.sized(12.5, ui.FACE_MEDIUM)), style: addr_style }
                 v.field("address", txt(s.english, "Barra de direcciones", "Address bar"), s.address, addr_spec, |move value| .Address(move value))
@@ -284,12 +303,23 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                 v.col("files_col", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 20.0, top: 14.0, right: 20.0, bottom: 8.0 } }) { mut v =>
                     if n == 0 && !s.error { v.text("empty", txt(s.english, "Sin elementos visibles", "No visible items"), muted) }
                     let fwrap_st = v.style(ui.Style { fade_enter: true, animate: true, enter_dy: 4.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                    let step = row_step(s.list)
+                    let count = if n == 0u64 { 0u64 } else { (n + cols - 1u64) / cols }
+                    let at = match s.vlist {
+                        .Some(l) => l.shown(),
+                        .None => {
+                            let fh = files_view_h(v.height(), s.notice != "", s.error)
+                            let hs: Vec<i64> = []
+                            let hd: Vec<bool> = []
+                            for _r in 0..count { hs.push(ui.engine.units(step)); hd.push(false) }
+                            ui.VList.from(std.num.max<u64>(1u64, count), 0u64, hs, hd, fh, step).shown()
+                        },
+                    }
                     v.col("files_wrap:${ix}:${s.path}:${cols}:${s.list}", ui.Box { w: .Fill, h: .Fill, style: fwrap_st }) { mut v =>
-                        v.scroll("files${ix}:${s.path}:${cols}:${s.list}", ui.Box.fill()) { mut v =>
-                            v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
-                                let count = (n + cols - 1u64) / cols
-                                for r in 0..count {
-                                    v.row("line${r}", ui.Box { gap: gl }) { mut v =>
+                        v.list("files${ix}:${s.path}:${cols}:${s.list}", ui.Box.fill(), at, |mut v| {
+                            for r in at.first..at.end {
+                                if r < count {
+                                    v.row("line${r}", ui.Box { h: .Fixed(step), gap: gl, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                                         for c in 0..cols {
                                             let i = r * cols + c
                                             if i < n { tile(mut v, s, s.rows[i], i, picked_has(s, s.rows[i].name), s.list, cell, p, s.english, entry_display(s, s.rows[i].name)) }
@@ -297,9 +327,12 @@ fn browser(s: State, ix: u64, mut v: ui.View<Msg>, p: Palette) {
                                     }
                                 }
                             }
-                        }
+                        })
                     }
-                    v.on_input(|move e| blank_context(at_trash, move e))
+                    v.on_input(|move e| match e.kind {
+                        .Wheel { dy, .. } => if e.mods.cmd || e.mods.ctrl { .Pass } else if dy != 0.0 { .Send(.Scroll(wheel_scroll(dy))) } else { .Take },
+                        _ => blank_context(at_trash, move e),
+                    })
                 }
                 if show_pv {
                     v.rect("pv_rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
@@ -394,7 +427,10 @@ fn context_menu(mut v: ui.View<Msg>, s: State, p: Palette) {
                         menu_item(mut v, "ctx_choose", txt(english, "Abrir con…", "Open with…"), .Action(1), p)
                         if !s.directory { menu_item(mut v, "ctx_edit", txt(english, "Editar", "Edit"), .Action(2), p) }
                         if arch { menu_item(mut v, "ctx_extract", txt(english, "Extraer aquí", "Extract here"), .Action(6), p) }
-                        if mountable { menu_item(mut v, "ctx_mount", txt(english, "Montar", "Mount"), .Action(7), p) }
+                        if mountable {
+                            let mount_label = if appimage_name(s.selected) { txt(english, "Inspeccionar", "Inspect") } else { txt(english, "Montar", "Mount") }
+                            menu_item(mut v, "ctx_mount", mount_label, .Action(7), p)
+                        }
                         menu_sep(mut v, "ctx_sep1", p)
                         menu_item(mut v, "ctx_rename", txt(english, "Renombrar", "Rename"), .Action(3), p)
                         menu_item(mut v, "ctx_trash", txt(english, "Papelera", "Move to Trash"), .Action(4), p)

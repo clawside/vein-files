@@ -13,19 +13,26 @@ namespace vein
     on_accent: u32 = 0xFFFFFF
 }
 
-fn palette(text: str) -> Palette {
+fn parse_palette(text: str) -> Option<Palette> {
     let lines = std.text.split(text.trim(), "\n")
-    if lines.len() != 10 { return Palette {} }
+    if lines.len() != 10 { return .None }
     let colors: Vec<u32> = []
     for line in lines {
         let hex = std.text.strip_prefix(line.trim(), "#") ?? ""
-        if hex.len() != 6 { return Palette {} }
+        if hex.len() != 6 { return .None }
         let n = std.num.parse_u64_radix(hex, 16u8) ?? 16777216u64
-        if n > 16777215 { return Palette {} }
+        if n > 16777215 { return .None }
         colors.push(n.to_u32())
     }
-    Palette { bg: colors[0], panel: colors[1], fg: colors[2], muted: colors[3], accent: colors[4],
-        active: colors[5], selected: colors[6], edge: colors[7], hover: colors[8], on_accent: colors[9] }
+    .Some(Palette { bg: colors[0], panel: colors[1], fg: colors[2], muted: colors[3], accent: colors[4],
+        active: colors[5], selected: colors[6], edge: colors[7], hover: colors[8], on_accent: colors[9] })
+}
+
+fn palette(text: str) -> Palette {
+    match parse_palette(text) {
+        .Some(p) => p,
+        .None => Palette {},
+    }
 }
 
 fn folder(home: str, dirs: str, key: str, es: str, en: str) -> str needs { std.sys.Fs } {
@@ -177,7 +184,7 @@ fn tab_title(root: str, path: str, english: bool, home: str) -> str {
     std.path.file_name(path) ?? "/"
 }
 
-fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
+fn desktop_setup(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
     s.home = home.clone()
     s.media = media.clone()
     s.trash = std.path.join(data, "Trash/files")
@@ -191,7 +198,13 @@ fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str
     } else {
         s.labels = ["Inicio", "Equipo", "Documentos", "Música", "Imágenes", "Videos", "Descargas", "Red", "Papelera"]
     }
-    load(mut s, home, false)
+    s.nets = ["@connect"]
+    s.net_labels = [txt(s.english, "Conectar…", "Connect…")]
+}
+
+fn desktop(mut s: State, home: str, config: str, data: str, media: str, net: str) needs { std.sys.Fs } {
+    desktop_setup(mut s, home, config, data, media, net)
+    load_sync(mut s, home, false)
 }
 
 fn usb_dirs(media: str) -> Vec<str> needs { std.sys.Fs } {

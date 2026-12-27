@@ -3,12 +3,12 @@
 <img src="docs/banner.png" alt="Vein Files — browse any folder, open any file, yours either way." width="100%">
 
 ![LICENSE](https://img.shields.io/badge/LICENSE-MIT-DC1F3A?style=flat-square&labelColor=1b1d21)
-![VERSION](https://img.shields.io/badge/VERSION-0.5.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)
+[![VERSION](https://img.shields.io/badge/VERSION-0.5.0--pre--alpha-DC1F3A?style=flat-square&labelColor=1b1d21)](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha)
 ![BLOOD](https://img.shields.io/badge/BLOOD-0.0.23-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![PLATFORM](https://img.shields.io/badge/PLATFORM-LINUX-DC1F3A?style=flat-square&labelColor=1b1d21)
 ![STATUS](https://img.shields.io/badge/STATUS-PRE--ALPHA-DC1F3A?style=flat-square&labelColor=1b1d21)
 
-**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views with native photo thumbnails, a preview pane, an editable address bar, desktop actions, archive extraction, loop mounts, network shares and live USB/device places — native, local, no Electron. Interface in Spanish and English.
+**A fast Linux file manager written in [Blood](https://github.com/anomalyco/blood).** Tabs, grid and list views with native photo thumbnails, a preview pane, browser-style address bar and history, desktop actions, validated archive extraction, ISO loop mounts, read-only AppImage inspection, network shares and live USB/device places — native, local, no Electron. Interface in Spanish and English.
 
 [Try Vein Files](#quick-start) · [Set up Matugen](#matugen) · [Report an issue](https://github.com/clawside/vein-files/issues/new)
 
@@ -17,18 +17,22 @@
 Open **Downloads** in one tab and **Documents** in another. You can browse the first as a grid and view the second as a list. When you switch back, each tab keeps its folder, view, and history.
 
 > [!NOTE]
-> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing: the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates. Prebuilt testing packages for this pre-alpha are on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha); the earlier v0.4.0 builds remain available. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
+> **0.5.0-pre-alpha** is the current development cycle. It focuses on the interface and browsing—the graphite restyle, native file thumbnails, image/text preview, an editable address bar, modern line icons, motion polish and live place updates—plus this cycle's Trash, archive, mount and Matugen hardening and a performance pass (async I/O, virtualized views, event-driven refresh). Prebuilt testing packages for this pre-alpha are on the [v0.5.0-pre-alpha release](https://github.com/clawside/vein-files/releases/tag/v0.5.0-pre-alpha); those binaries predate the latest performance pass until re-uploaded after validation. The earlier v0.4.0 builds remain available. Rename and Trash remain available and still ask before destructive actions; changes saved in an external editor affect the original file.
 
 ## What's new in 0.5.0 pre-alpha
 
 - **Graphite interface with one red vein.** A new palette, a single red accent marking the active tab, place and selected file, a compact 232 px Places sidebar, 284 px preview pane and a quieter file grid. Rounded line icons cover the sidebar, toolbar, header, folders and files.
-- **Native thumbnails on the files themselves.** Image files decode their own thumbnails and show them in both the grid and list views as soon as a folder opens; no thumbnail daemon or cache folder. Thumbnails fade in as they finish.
-- **Preview pane.** Selecting a supported photo or text file opens a right-hand preview with format and dimensions (or line count), decoded internally by Blood. Selecting an unsupported or unreadable file shows a quiet inline message.
-- **Editable address bar.** The toolbar path is now a real field: type an absolute path (`/home/you`), `~`, `~/folder` or a folder relative to the current folder and press Enter. Invalid paths leave the current view in place with a notice.
-- **History beside the mark.** Back and forward chevrons moved to the header next to the Vein Files logo; each tab keeps its own history, folder, list/grid mode and scroll position.
-- **Live places and freshness.** The sidebar refreshes every second: plugging or unplugging a USB drive, phone or network share updates the places list without restarting, and a tab leaves a folder that vanished instead of staying in a dead location. Mounted network shares replace the discovery shortcuts, and mounted devices show their real protocol/name.
-- **Short transitions.** Selection, hover, tab, menu, thumbnail and preview changes animate with small settle curves—no looping effects, bouncing springs or heavy glow.
-- **Bilingual and Trash-aware.** Spanish or English follows the system locale; Trash exposes Restore / Delete permanently and Empty Trash / Restore all from the context menu.
+- **Browser-style address bar and history.** The toolbar path is an editable field that accepts absolute paths, `~`, `~/folder` and folders relative to the current directory. Back and forward chevrons live in the header next to the logo; each tab keeps its folder, list/grid mode, scroll position and history.
+- **Fast, fluid browsing.** Directory reads, preview reads and image decodes run on a dedicated Blood worker thread outside the UI loop. List and grid views use real virtualization (`ui.VList`): a 50,000-entry folder only builds and lays out the visible rows plus a one-row margin. Thumbnails are decoded asynchronously only for visible rows, cached per tab (bounded to 512, released on folder/tab close) and invalidated by filesystem events. Startup no longer waits for USB/network discovery, and idle CPU is 0% in the benchmark.
+- **Event-driven refresh, no polling timers.** Linux inotify events watch each tab's folder, the Matugen palette directory, removable-media roots and GVfs; the old one-second poll and 70 ms thumbnail timer are gone. Folder content, USB/phone/network places and the palette update from events. Network share discovery is lazy: it runs when you open **Network**, press **Reload**, or a mount changes.
+- **Integrated GPU preferred.** When an Intel or AMD integrated GPU is present, Vein Files points the Vulkan loader and EGL at it before the window host starts, so the NVIDIA discrete GPU is not opened or woken for ordinary UI rendering.
+- **Native thumbnails and preview.** Image files decode their own thumbnails in grid and list views; selecting a photo or text file opens the right-hand preview. Thumbnails are generated off the UI thread, prioritized for visible rows, capped at **512 per tab**, invalidated on filesystem changes, and released on folder/tab close together with the preview image.
+- **Live Matugen palette.** The ten-color palette file is parsed strictly; a partial or malformed write keeps the last valid palette instead of falling back to defaults. Vein Files watches the palette directory with inotify and applies a new valid palette without a restart; **Reload** and startup still work.
+- **Hardened Trash and restore.** Restore is authorized only inside your home Trash or freedesktop removable Trash layouts, validates `.trashinfo` `Path=` values (absolute or relative to the mount), rejects symlink traversal and out-of-device destinations, restores atomically without replacing existing items, and uses a safe temporary copy across filesystems. Permanent deletion is symlink-safe and never follows links.
+- **Safer archives, ISOs and AppImages.** ZIP and TAR archives are validated and extracted in Python's standard library; `.7z`, `.rar`, `.gz`, `.xz` and `.bz2` use the `7z` tool. Traversal, symlinks/special files, duplicates, encryption, oversized trees and compression bombs are rejected before or after extraction. AppImage context action **Inspeccionar / Inspect** lists contents with `7z` without chmodding, executing or mounting the file. ISO mounts clean up their loop device if mounting fails.
+- **Bounded network and USB commands.** Network mounts, discovery, USB mounting, `7z` extraction and archive listing run with timeouts instead of waiting indefinitely.
+- **Quieter USB and network places.** USB drives are mounted at startup and when you press **Refresh** only. Inotify events on removable-media and GVfs roots detect mounts/unmounts without polling; vanished paths are left automatically. **Network** always offers **Conectar… / Connect…** while nothing is mounted, even before discovery runs, and hides the shortcuts while a share is mounted.
+- **Bilingual and Trash-aware.** Spanish or English follows the system locale; Trash exposes Restore / Delete permanently and Empty Trash / Restore all from the context menu. Short transitions replace looping effects.
 
 | Control | Action |
 | --- | --- |
@@ -74,11 +78,16 @@ These are early pre-alpha testing builds (AppImage metadata reports `0.5.0-pre-a
 | Graphics | Vulkan driver and `wgpu-native` v29 in `/usr/local` |
 | Development libraries | Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig |
 
-For desktop actions and USB mounting, install PyGObject, GTK 3, udisks2 and filesystem helpers on Fedora if you do not already have them. The main interface uses Blood. Keep `vein_actions.py` next to the executable.
+For desktop actions, network shares, archive extraction and USB/ISO mounting, the main interface uses Blood and a Python helper (`vein_actions.py`). Keep `vein_actions.py` next to the executable. Install on Fedora:
 
 ```bash
-sudo dnf install python3-gobject gtk3 udisks2 ntfs-3g dosfstools exfatprogs
+sudo dnf install python3-gobject gtk3 udisks2 7zip ntfs-3g dosfstools exfatprogs
 ```
+
+- **Python 3** with PyGObject and GTK 3 runs dialogs, network discovery and mounting. ZIP and TAR extraction use only Python's standard library (`zipfile`, `tarfile`); `unzip` and `unrar` are no longer required.
+- **`7z`** (Fedora package `7zip`, or `p7zip-plugins` on older releases) is required for `.7z`, `.rar`, `.gz`, `.xz` and `.bz2` extraction, and for read-only AppImage inspection.
+- **udisks2** provides `udisksctl` for USB and ISO loop mounts; **ntfs-3g**, **dosfstools** and **exfatprogs** cover common removable filesystems.
+- For network shares, install the GVfs backends you need: `gvfs-smb` for SMB/Samba and `gvfs-nfs` for NFS. SFTP, FTP, WebDAV and AFP are built in.
 
 ```bash
 git clone https://github.com/clawside/vein-files.git
@@ -86,11 +95,49 @@ cd vein-files
 bash test.sh
 ```
 
-The [build script](test.sh) downloads a pinned Blood revision into the user cache, checks the code, runs the [tests](vein/vein_tests.blood), and opens the app if it detects a graphical session. If you build over SSH without a display, run the command it prints at the end in a terminal on your desktop.
+The [build script](test.sh) downloads a pinned Blood revision into the user cache, checks the code, runs the Blood tests, builds the binary, and opens the app if it detects a graphical session. If you build over SSH without a display, run the command it prints at the end in a terminal on your desktop.
 
 To reopen the app from the project folder, run `./vein-files`.
 
-To test rename and Trash in a temporary directory, plus the USB device selection and mount commands, run `/usr/bin/python3 test_actions.py`. Dialog responses are simulated.
+## Testing
+
+```bash
+bash test.sh                  # Blood: check, 27 tests, build
+/usr/bin/python3 test_actions.py  # Python helper: 19 tests
+```
+
+- **Blood:** 27/27 tests pass, and the binary builds. `test.sh` fetches the pinned Blood revision, runs `blood check`, `blood test -k 'vein '` and `blood build`. New regressions cover bounded virtualization windows, wheel scrolling through the virtual list, visible-priority thumbnail requests, stale-entry cancellation/generation, and bounded eviction without dropping the current item.
+- **Python helper:** 19/19 tests pass. Dialog responses are simulated, so the suite runs without a display and covers rename, Trash restore/authorization/cross-device copy, archive validation, AppImage inspection, ISO failure cleanup, timeouts and network configuration.
+- **Runtime checks:** live inotify refresh of a folder, Matugen palette replacement/restoration, image preview, 50,000-entry navigation, thumbnail scrolling, and that the discrete NVIDIA GPU is never opened (`/proc/<pid>/fd` has no `nvidia*` descriptors).
+- **CI:** GitHub Actions runs both suites on pushes and pull requests.
+
+## Measured performance (0.5.0 pre-alpha)
+
+Harness: `bench.py` on the Fedora 44 / Hyprland laptop (i7-12700H, 16 GB, RTX 3060 Laptop + Intel Iris Xe, 1920×1080 workspace 5, window 1896×1010). Directories: `/home/clawside/bench-data` with plain `.txt` folders (100/1,000/10,000/50,000 files) and an `images` folder (800 PNG/JPEG, 15.7 MiB). Three samples per cell (median; two for the Thunar 50,000 warm baseline); cold evicts file pages with `posix_fadvise(DONTNEED)`, warm uses page cache; `map` is fork/exec→window mapped, `settle` requires RSS stable ≥1 s and CPU ≤30%, then 5 s idle measurement. Desktop background load was shared and is recorded in the raw JSON.
+
+| Case | Mode | Vein before map | Vein after map | Thunar map | Vein before RSS | Vein after RSS | Thunar RSS | Vein before idle CPU | Vein after idle CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| txt-100 | cold | 4.458 s | 0.126 s | 0.251 s | 152.32 MiB | 86.63 MiB | 52.72 MiB | 0.6% | 0.0% |
+| txt-100 | warm | 4.481 s | 0.127 s | 0.279 s | 152.45 MiB | 86.65 MiB | 52.66 MiB | 0.4% | 0.0% |
+| txt-1000 | cold | 4.447 s | 0.129 s | 0.286 s | 164.97 MiB | 87.27 MiB | 55.41 MiB | 1.4% | 0.0% |
+| txt-1000 | warm | 4.463 s | 0.129 s | 0.318 s | 165.05 MiB | 87.20 MiB | 55.30 MiB | 1.0% | 0.0% |
+| txt-10000 | cold | 4.537 s | 0.099 s | 0.283 s | 277.64 MiB | 87.77 MiB | 83.55 MiB | 7.8% | 0.0% |
+| txt-10000 | warm | 4.525 s | 0.129 s | 0.245 s | 277.64 MiB | 87.74 MiB | 83.29 MiB | 7.0% | 0.0% |
+| txt-50000 | cold | 4.876 s | 0.125 s | 0.274 s | 769.08 MiB | 89.05 MiB | 208.35 MiB | 34.6% | 0.0% |
+| txt-50000 | warm | 4.868 s | 0.100 s | 0.246 s | 760.63 MiB | 89.08 MiB | 208.55 MiB | 35.2% | 0.0% |
+| images | cold | 4.454 s | 0.129 s | 0.277 s | 165.35 MiB | 91.34 MiB | 59.55 MiB | 35.6% | 0.0% |
+| images | warm | 4.445 s | 0.126 s | 0.275 s | 165.66 MiB | 91.18 MiB | 59.58 MiB | 36.8% | 0.2% |
+
+Tab cycles (10× open/close in a 1,000-file folder): Vein map 4.52 s → 0.20 s, settle 6.49 s → 1.21 s, RSS 167.0 MiB → 87.5 MiB; Thunar map 0.27 s, settle 1.34 s, RSS 56.1 MiB. Median open/close visual change: Vein 144.4/189.6 ms before, 152.6/201.1 ms after, Thunar 151.3/161.4 ms. Navigation/scroll responsiveness is evidenced by the 11.9–14.3 s image settle and 35–37% CPU before versus 1.44 s and 0% after; the virtualized list scrolls 800 images with only visible thumbnails decoded.
+
+### Performance architecture and obstacles
+
+- **Blood threading limits.** `Thread.spawn` entries cannot capture locals or use `Unix`/`Env`/`Signals`; persistent thread handles are linear. Solution without new dependencies: one persistent worker thread owns raw request/result pipe ends passed in a `WorkerJob`; the UI owns the other ends as plain `i32` descriptors and registers the result read end with `Shell.fd` (level-triggered wake). The handle is joined only at shutdown after closing the request write end.
+- **File notifications.** Blood's std has no public high-level watch service in 0.0.23; Vein Files uses the existing `std.sys.pal_watch_linux_*` inotify wrappers (already in the pinned toolchain) and registers the inotify descriptor with `Shell.fd`. Events are drained non-blocking and mapped by watch descriptor to folder/palette/media/GVfs actions.
+- **Cancellation.** Each tab has a generation counter. Folder changes increment it and send `CANCEL tab gen`; the worker drops queued work for older generations, results are validated against generation/request IDs on arrival, and at most four thumbnail requests and one preview request are in flight (preview selections coalesce to the latest choice).
+- **GPU wake avoidance.** The window host creates its Vulkan instance once and wgpu otherwise selects among all adapters. Before opening the window, `configure_gpu_env` reads `/sys/class/drm/renderD*/device/vendor` and, when an Intel/AMD integrated adapter is present, sets `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` and `__EGL_VENDOR_LIBRARY_FILENAMES` (Mesa EGL) using a small `setenv` FFI declaration already permitted by the package (`ffi.symbols`). This keeps the NVIDIA driver libraries and `/dev/nvidia*` out of the process (measured RSS 160 → 91 MiB on the same images case). On systems without an integrated GPU the environment is left untouched.
+- **Optional network discovery.** SMB/NetBIOS discovery takes ~4 s (`net-list`). Running it synchronously used to delay first paint by ~4.4 s; it now runs in the worker only when Network is opened, Reload is pressed, or a GVfs event occurs, while **Connect…** is available from the start.
+- **Thumbnail cache.** Per-tab cache is 512 entries (release bounded), round-robin eviction skips the item being inserted, `thumb_pending`/`thumb_failed` prevent duplicate or retry loops, and folder changes/reloads release textures and clear caches.
 
 ## First walkthrough
 
@@ -107,18 +154,26 @@ Vein Files includes a dark theme. To use the [Matugen](https://github.com/InioX/
 python3 matugen.py
 ```
 
-The [script](matugen.py) backs up the configuration file before adding the `[templates.vein_files]` section. Then generate your usual theme and press **Reload** in Vein Files. You can also close and reopen the app.
+The [script](matugen.py) backs up the configuration file before adding the `[templates.vein_files]` section. Then generate your usual theme; Vein Files watches the palette file and applies it live. You can also press **Reload**, or close and reopen the app.
 
 <details>
-<summary>Glyph configuration and restoring the dark theme</summary>
+<summary>Glyph configuration, live reload and restoring the dark theme</summary>
 
 If Glyph uses a different configuration file, pass its path: `python3 matugen.py /path/to/config.toml`. If Glyph regenerates that file, register the [template](vein-colors.tpl) in the source configuration.
 
-Vein Files reads ten colors from `$XDG_CONFIG_HOME/vein-files/colors`, normally `~/.config/vein-files/colors`. The palette updates on start or when you press **Reload**. The compositor controls the window frame.
+Vein Files reads ten `#RRGGBB` colors from `$XDG_CONFIG_HOME/vein-files/colors`, normally `~/.config/vein-files/colors`. It watches that directory with inotify and applies a new palette when the file changes; **Reload** forces the same read. A missing event still falls back to the stat check on Reload or startup. The file must contain exactly ten valid colors. If Matugen writes a partial or malformed file, the last valid palette stays active rather than resetting to defaults. Before any valid palette is loaded, the built-in dark palette is used. The compositor controls the window frame.
 
 To disable the integration, remove the `[templates.vein_files]` section, rename the generated colors file, and press **Reload**.
 
 </details>
+
+## Trash and security behavior
+
+- **Authorized Trash roots only.** Restore, permanent delete, Empty Trash and Restore all operate only on your home Trash (`$XDG_DATA_HOME/Trash`, normally `~/.local/share/Trash`) or a freedesktop removable Trash: `.Trash-$uid` or `.Trash/$uid` at a real mount point. A shared `.Trash` must be sticky and world-writable, the per-user directory must belong to your UID, and symlinked Trash directories are rejected.
+- **Bounded, validated metadata.** `.trashinfo` files are opened as regular files without following symlinks and read with a 64 KiB cap. `Path=` accepts absolute paths and paths relative to the Trash mount, with percent-decoding validated. Traversal components, NUL bytes, malformed encodings, paths inside any Trash directory, and destinations outside the original device are rejected.
+- **No overwrite on restore.** Restore uses `RENAME_NOREPLACE`, so an existing destination file or broken symlink is never replaced. Across filesystems, Vein Files copies into a private temporary entry in the destination directory, atomically renames that entry into place without replacing an existing name, and removes the temporary entry on failure.
+- **Symlink-safe deletion.** Permanent deletion and Empty Trash walk directory entries with file-descriptor operations and `O_NOFOLLOW`; they never follow symlinks (a link is removed, not its target). Restore rejects unsupported special file types.
+- **Confirmation for destructive actions.** Move to Trash, Delete permanently, Empty Trash and Restore all ask before acting. Moving to Trash uses GIO and never falls back to permanent deletion.
 
 <details>
 <summary>Personal folders, devices and limits of this version</summary>
@@ -133,7 +188,7 @@ To disable the integration, remove the `[templates.vein_files]` section, rename 
 
 ### Network shares
 
-**Network** discovers SMB/Samba hosts with NetBIOS broadcast and Avahi and lists their shares, plus a **Connect…** entry for manual SMB, SFTP, FTP, WebDAV, WebDAV HTTPS, AFP and NFS connections. When any network share is mounted, the shortcut list hides and the share appears under **Network** itself. Mounting uses GVfs and your desktop session; credentials are asked only when needed.
+**Network** discovers SMB/Samba hosts with NetBIOS broadcast and Avahi and lists their shares. **Connect…** is always present while no share is mounted, even if discovery finds nothing, and opens manual SMB, SFTP, FTP, WebDAV, WebDAV HTTPS, AFP and NFS connections. When any network share is mounted, the shortcut list and **Connect…** hide and the share appears under **Network** itself. Mounting uses GVfs and your desktop session; credentials are asked only when needed, and network operations have bounded timeouts.
 
 You can name hosts explicitly in `$XDG_CONFIG_HOME/vein-files/network.conf` (normally `~/.config/vein-files/network.conf`):
 
@@ -149,22 +204,36 @@ discover=no
 
 Environment variables `VEIN_NET_HOSTS` (comma-separated hosts), `VEIN_NET_URIS` (comma-separated URIs, optional `|label`) and `VEIN_NET_DISCOVER=1` override the configuration. Installed GVfs backends determine the available protocols: `gvfs-smb` for SMB/Samba, built-in SFTP/FTP/WebDAV/AFP, and `gvfs-nfs` for NFS.
 
-USB drives are mounted automatically when Vein Files starts. The sidebar refreshes every second: unplugging a USB drive, phone (Android MTP or iPhone) or network share updates the places list immediately, and the current tab leaves a vanished device instead of staying in a dead folder.
+### USB drives and live places
+
+USB drives are mounted automatically when Vein Files starts and when you press **Refresh**; there is no periodic auto-mount loop. Inotify events on `/run/media/$USER` and the GVfs root update the places list when a drive, phone (Android MTP or iPhone) or network share appears or disappears; mounted shares replace discovery shortcuts, and a tab leaves a vanished device instead of staying in a dead folder. If you insert a drive while the app is open, press **Refresh** to mount it (media-root events also trigger a mount attempt).
+
+Every mounted USB partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g` / `ntfs3`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. If a location is unavailable, the previous view is kept.
 
 ### Preview pane and thumbnails
 
 Selecting an image or text file opens the preview pane on the right; image files also render small thumbnails directly inside their grid tiles and list rows.
 
-- **Images are previewed natively** (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) — decoded and scaled by Blood's own image package, with no external viewer or Python dependency. The preview shows the format and dimensions; thumbnails are generated on demand in the background (up to 66 × 50 pixels).
+- **Images are previewed natively** (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) — decoded and scaled by Blood's own image package, with no external viewer or Python dependency. The preview shows the format and dimensions; thumbnails (up to 66 × 50 pixels) and previews are decoded asynchronously on the worker thread, with thumbnails prioritized for visible rows.
+- **Thumbnail cap and release.** Each tab keeps at most **512** thumbnails; eviction is round-robin and skip-protected, and filesystem changes invalidate the cache. Changing folder releases that tab's old thumbnails; closing a tab releases its thumbnails and clears its preview image. Graphics uploads are released through `WindowHost.release_image` on replacement, folder change and tab close.
 - **Text files** (`.txt`, `.md`, `.log`, `.csv`, `.json`, `.toml`, `.yaml`, `.ini`, `.conf`, `.xml`, `.html`, `.css`, `.js`, `.ts`, `.py`, `.sh`, `.c`, `.h`, `.cpp`, `.rs`, `.blood`, `.sql`, `Makefile`, `README`, `LICENSE`) are shown as scrollable, wrapped text with a line count.
-- Unsupported, empty or unreadable files show an inline message instead of breaking the preview; a file over 32 MiB is skipped rather than freezing the window.
-- Thumbnails are temporary GPU images owned by the active folder; switching folders releases them rather than keeping an on-disk cache.
+- Unsupported, empty or unreadable files show an inline message instead of breaking the preview. Image preview and thumbnail reads are bounded at 32 MiB and text previews at 256 KiB, so oversized files are skipped instead of freezing the window.
+- Thumbnails are temporary GPU images owned by the active folder, with no on-disk cache.
 
-Every mounted USB partition gets its own **Unidad de USB · label** entry in **Places**, so several drives are distinguishable and the sidebar scrolls when needed. NTFS (`ntfs-3g`), FAT/FAT32 (`vfat`), exFAT and other udisks2 filesystems are accepted without formatting or modifying the drive. Mounting runs as your user through udisks2, so it needs the local desktop session. If you insert a drive while the app is open, the one-second refresh mounts it and updates the sidebar automatically. If a location is unavailable, the previous view is kept.
+### Archives, ISOs and AppImages
 
-Folder reading is synchronous. Directories with many entries may take a while to respond.
+- **Extract here** creates a unique destination folder beside the archive. The selected archive must be a regular file opened without following symlinks. ZIP and TAR (`.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tgz`, `.txz`, `.tbz2`) are handled by Python's standard library; `.7z`, `.rar`, `.gz`, `.xz` and `.bz2` use `7z`.
+- Archive names are validated before writing: absolute paths, `..` traversal, backslashes, duplicate entries, encrypted ZIP entries, symlinks and special files are rejected. Extraction is capped at **20,000 entries**, **4 GiB uncompressed** and a **1000× compression ratio**, and the extracted tree is audited against the same limits. A failed extraction removes its partial destination folder. For `7z`/RAR and single-file compressed streams, the listing is validated first with `7z l -slt` and the result is audited after extraction.
+- **Inspect** (shown for `.AppImage`/`.appimage`) validates the AppImage ELF/AI header and lists contents read-only with `7z`, showing entry count, uncompressed size and a sample of paths. It never changes permissions, executes the file or mounts it.
+- **Mount** (shown for `.iso`/`.img`) sets up a read-only loop device with `udisksctl` and mounts it through udisks2. If the mount fails or times out, the loop device is deleted. Mount and extraction commands have bounded timeouts.
 
 </details>
+
+## Roadmap / not yet implemented
+
+- Copy, cut, paste and undo.
+- Bookmarks, saved locations, and file search.
+- Eject/unmount controls for USB drives and network shares; devices are mounted, and unplug detection refreshes places.
 
 ## Reporting an issue
 

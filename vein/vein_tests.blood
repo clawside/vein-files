@@ -98,7 +98,13 @@ test "vein matugen refresh and fallback" {
         assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
         std.sys.write_text("/theme", "#zzz")?
         update(mut app, .Refresh)
-        assert app.pal.bg == 0x0B0B0D
+        assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
+        std.sys.Fs.remove("/theme")?
+        update(mut app, .Refresh)
+        assert app.pal.bg == 0x112233 && app.pal.accent == 0xAABBCC
+        assert parse_palette("bad") is .None
+        poll_theme(mut app)
+        assert app.pal.bg == 0x112233
     }
 }
 
@@ -217,7 +223,7 @@ test "vein network entries parse and localize" {
     assert s.nets[2] == "@connect" && s.net_labels[2] == "Conectar…"
     let en = State { english: true }
     apply_net_lines(mut en, "")
-    assert en.nets.len() == 0u64 && en.net_labels.len() == 0u64
+    assert en.nets.len() == 1u64 && en.nets[0] == "@connect" && en.net_labels[0] == "Connect…"
     apply_net_lines(mut en, "smb://DESK/datos\tDESK · datos (SMB)\n")
     assert en.nets.len() == 2u64
     assert en.nets[1] == "@connect" && en.net_labels[1] == "Connect…"
@@ -364,4 +370,112 @@ test "vein mouse multi selection with ctrl shift and select all" {
         apply(mut s, .SelectAll)
         assert s.picked.len() == 3u64
     }
+}
+
+
+fn test_vein_on(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    if msg is .Scroll(_) {
+        update(mut app, msg)
+        let off = match app.tabs[0].vlist { .Some(l) => l.offset(), .None => 0i64 }
+        let _ = try { std.sys.write_text("/scroll", "${off}")? } catch { std.sys.IoError { .. } => () }
+    }
+    cmds
+}
+
+test "vein wheel over files scrolls virtual list" {
+    provide { std.sys.MemFs } {
+        let app = App { win_w: 990.0, win_h: 700.0 }
+        let s = State {}
+        for i in 0..1000u64 {
+            s.rows.push(std.sys.DirEntry { name: "f_${i}.txt", kind: .File })
+        }
+        app.tabs.push(move s)
+        let _ = sync_virtual_all(mut app)
+        let w = ui.Scene.open<Msg>(64u64, 990.0, 700.0)
+        w.prefer(ui.MotionPref.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(app, mut sh, ui.OutlineText { advance: 8.5 }, draw)
+        w.input_with(mut app, ui.Input.Wheel { x: 500.0, y: 350.0, dy: 120.0 }, draw, test_vein_on)
+        let st = std.sys.Fs.read_text("/scroll") ?? "0"
+        let off = std.num.parse_i64(st.trim().clone()) ?? 0i64
+        assert off > 0i64
+    }
+}
+
+test "vein virtual list realizes only a bounded window" {
+    let app = App { win_w: 1200.0, win_h: 800.0 }
+    let s = State {}
+    for i in 0..5000u64 {
+        s.rows.push(std.sys.DirEntry { name: "f_${i}.txt", kind: .File })
+    }
+    app.tabs.push(move s)
+    assert sync_virtual_all(mut app)
+    let at = match app.tabs[0].vlist {
+        .Some(l) => l.shown(),
+        .None => ui.ListAt.none(),
+    }
+    assert at.count > 100u64
+    assert at.end > at.first
+    assert at.end - at.first < 80u64
+    let vl = std.Option.take(mut app.tabs[0].vlist)
+    if vl is .Some(l) {
+        let v = l
+        assert v.scroll_by(3000.0)
+        app.tabs[0].vlist = .Some(v)
+    } else {
+        app.tabs[0].vlist = .None
+    }
+    let at2 = match app.tabs[0].vlist {
+        .Some(l) => l.shown(),
+        .None => ui.ListAt.none(),
+    }
+    assert at2.first > at.first
+}
+
+test "vein async thumbnails prioritize visible files and cap in-flight work" {
+    let app = App { async_on: true, req_fd: 1i32, host: 1u64, win_w: 1200.0, win_h: 800.0 }
+    let s = State { id: 7u64, async_on: true, req_fd: 1i32 }
+    for i in 0..400u64 {
+        s.rows.push(std.sys.DirEntry { name: "img_${i}.jpg", kind: .File })
+    }
+    app.tabs.push(move s)
+    let _ = sync_virtual_all(mut app)
+    request_visible_thumbs(mut app)
+    assert app.pending.len() == 4u64
+    assert app.inflight_thumbs == 4u64
+    assert app.tabs[0].outgoing.len() == 4u64
+    assert app.pending[0].name != app.pending[1].name
+    assert app.pending[0].name != app.pending[2].name
+}
+
+test "vein loading cancels stale listing entries" {
+    let app = App {}
+    let s = State { id: 5u64, async_on: true, loading: true, load_req: 111u64, gen: 3u64 }
+    app.tabs.push(move s)
+    stage_entry(mut app, 111u64, "F", "a.txt")
+    assert app.tabs[0].load_entries.len() == 1u64
+    stage_entry(mut app, 999u64, "F", "stale.txt")
+    assert app.tabs[0].load_entries.len() == 1u64
+    app.tabs[0].load_req = 222u64
+    stage_entry(mut app, 111u64, "F", "old.txt")
+    assert app.tabs[0].load_entries.len() == 1u64
+    let before = app.tabs[0].gen
+    queue_load(mut app.tabs[0], "/nueva", false, 0u8)
+    assert app.tabs[0].gen == before + 1u64
+    assert app.tabs[0].loading
+    assert app.tabs[0].load_entries.len() == 0u64
+    assert app.tabs[0].outgoing.len() == 2u64
+    assert app.tabs[0].outgoing[0].starts_with("CANCEL 5 ")
+    assert app.tabs[0].outgoing[1].starts_with("LIST ")
+}
+
+test "vein thumbnail cache evicts round robin without dropping the new item" {
+    let names: Vec<str> = []
+    names.push("a.jpg")
+    names.push("b.jpg")
+    names.push("c.jpg")
+    assert next_evict_index(names.clone(), 0u64, "a.jpg") == 1u64
+    assert next_evict_index(names.clone(), 1u64, "b.jpg") == 2u64
+    assert next_evict_index(names.clone(), 1u64, "c.jpg") == 1u64
+    assert next_evict_index(names.clone(), 2u64, "z.jpg") == 2u64
 }

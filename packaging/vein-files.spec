@@ -10,11 +10,8 @@ BuildArch: x86_64
 Requires: python3
 Requires: python3-gobject
 Requires: gtk3
-Requires: tar
-Requires: unzip
 Requires: vulkan-loader
 Recommends: p7zip
-Recommends: unrar
 Recommends: udisks2
 Recommends: ntfs-3g
 Recommends: dosfstools
@@ -26,9 +23,10 @@ Recommends: mesa-vulkan-drivers
 %global __requires_exclude ^libwgpu_native\.so.*
 
 %description
-Vein Files es un explorador de archivos para Linux escrito en Blood, con
-interfaz nativa GPU (Vulkan/Wayland), selección múltiple, menú contextual,
-extracción de archivos y montaje de ISOs y AppImage.
+Vein Files es un explorador de archivos para Linux escrito en Blood (pre-alpha),
+con interfaz nativa GPU (Vulkan/Wayland), selección múltiple, menú contextual,
+extracción segura de archivos, inspección de AppImage sin ejecutarlos y montaje
+de ISOs.
 
 %prep
 %autosetup -n vein-files-%{version}

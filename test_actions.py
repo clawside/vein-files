@@ -1,8 +1,15 @@
 """Pruebas con un HOME temporal y respuestas de diálogo simuladas."""
+import errno
+import io
+import json
+import stat
 import tempfile
 import os
+import shutil
+import tarfile
+import zipfile
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import urllib.parse
 from unittest import TestCase, main
 
@@ -88,7 +95,10 @@ class Actions(TestCase):
 
 
     def _trash_case(self, name):
-        base = root / name / "Trash"
+        # The home Trash is the only authorized Trash root under this test HOME.
+        base = root / "data" / "Trash"
+        if base.exists():
+            shutil.rmtree(base)
         files = base / "files"
         info = base / "info"
         files.mkdir(parents=True, exist_ok=True)
@@ -153,6 +163,283 @@ class Actions(TestCase):
         for index in range(2):
             self.assertEqual((root / "back2" / ("g%d.txt" % index)).read_text(), str(index))
 
+
+    def _make_item(self, info, name, payload=b"data"):
+        files = info.parent.parent / "files"
+        item = files / name
+        item.write_bytes(payload)
+        return item
+
+    def _write_info(self, info, name, original, raw=None):
+        value = raw if raw is not None else urllib.parse.quote(str(original))
+        (info / (name + ".trashinfo")).write_text(
+            "[Trash Info]\nPath=" + value + "\nDeletionDate=2026-01-01T00:00:00\n",
+            encoding="utf-8")
+
+    def test_restore_relative_home_path(self):
+        ui.Gtk = MagicMock()
+        files, info = self._trash_case("relative")
+        item = files / "relativo.txt"
+        item.write_text("relativo", encoding="utf-8")
+        dest = root / "relative-restored" / "relativo.txt"
+        self._write_info(info, item.name, os.path.relpath(dest, "/"))
+        with patch.object(ui, "notify"):
+            self.assertTrue(ui.perform("restore", str(item)))
+        self.assertEqual(dest.read_text(encoding="utf-8"), "relativo")
+        self.assertFalse(item.exists())
+        self.assertFalse((info / (item.name + ".trashinfo")).exists())
+
+    def test_restore_rejects_overwrite_and_symlink_target(self):
+        ui.Gtk = MagicMock()
+        files, info = self._trash_case("noreplace")
+        item = files / "victima.txt"
+        item.write_text("desde papelera", encoding="utf-8")
+        dest = root / "noreplace-out" / "victima.txt"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("existente", encoding="utf-8")
+        self._write_info(info, item.name, dest)
+        with self.assertRaises(ValueError):
+            ui._restore_one(str(item))
+        self.assertEqual(dest.read_text(encoding="utf-8"), "existente")
+        self.assertTrue(item.exists())
+        self.assertTrue((info / (item.name + ".trashinfo")).exists())
+        # Broken symlink at the destination is also a destination that must not
+        # be overwritten or followed.
+        dest.unlink()
+        dest.symlink_to(root / "target-no-tocado")
+        with self.assertRaises(ValueError):
+            ui._restore_one(str(item))
+        self.assertTrue(dest.is_symlink())
+        self.assertTrue(item.exists())
+
+    def test_restore_cross_device_copy_is_no_replace(self):
+        files, info = self._trash_case("crossdev")
+        item = files / "carpeta"
+        item.mkdir()
+        (item / "a.txt").write_text("copia", encoding="utf-8")
+        dest = root / "crossdev-out" / "carpeta"
+        self._write_info(info, item.name, dest)
+        real = ui._renameat2
+        calls = []
+
+        def fake(src, dst, src_fd=-100, dst_fd=-100):
+            calls.append((src, dst))
+            if len(calls) == 1:
+                raise OSError(errno.EXDEV, "cross-device")
+            return real(src, dst, src_fd, dst_fd)
+
+        with patch.object(ui, "_renameat2", side_effect=fake), patch.object(ui, "notify"):
+            self.assertTrue(ui.perform("restore", str(item)))
+        self.assertEqual((dest / "a.txt").read_text(encoding="utf-8"), "copia")
+        self.assertFalse(item.exists())
+        self.assertGreaterEqual(len(calls), 2)
+
+    def test_restore_rejects_unauthorized_and_dangling_paths(self):
+        ui.Gtk = MagicMock()
+        # A path that looks like Trash but is outside the authorized home root.
+        rogue_files = root / "rogue" / "Trash" / "files"
+        rogue_info = root / "rogue" / "Trash" / "info"
+        rogue_files.mkdir(parents=True)
+        rogue_info.mkdir()
+        item = rogue_files / "x.txt"
+        item.write_text("x", encoding="utf-8")
+        self._write_info(rogue_info, item.name, root / "rogue-out" / "x.txt")
+        with self.assertRaises(ValueError):
+            ui._restore_one(str(item))
+        # Traversal and malformed encodings in a real home Trash entry.
+        files, info = self._trash_case("badpaths")
+        item = files / "malo.txt"
+        item.write_text("x", encoding="utf-8")
+        for bad in ["../fuera.txt", "/tmp/../etc/passwd", "%ZZ", "%00malo", ""]:
+            self._write_info(info, item.name, item, raw=bad)
+            with self.assertRaises(ValueError):
+                ui._restore_one(str(item))
+        # Symlinked Trash metadata is never followed.
+        target = root / "info-target"
+        target.write_text("[Trash Info]\nPath=/tmp/legit\n", encoding="utf-8")
+        (info / (item.name + ".trashinfo")).unlink()
+        (info / (item.name + ".trashinfo")).symlink_to(target)
+        with self.assertRaises(ValueError):
+            ui._restore_one(str(item))
+        self.assertTrue(item.exists())
+
+    def test_external_trash_mount_and_relative_path(self):
+        uid = os.geteuid()
+        usb = root / "usb"
+        ext = usb / (".Trash-%d" % uid)
+        files = ext / "files"
+        info = ext / "info"
+        files.mkdir(parents=True)
+        info.mkdir()
+        item = files / "externo.txt"
+        item.write_text("usb", encoding="utf-8")
+        dest = usb / "docs" / "externo.txt"
+        self._write_info(info, item.name, "docs/externo.txt")
+        with patch.object(ui, "_is_mount", side_effect=lambda p: os.path.normpath(p) == os.path.normpath(str(usb))), \
+             patch.object(ui, "notify"):
+            self.assertTrue(ui.perform("restore", str(item)))
+            self.assertEqual(dest.read_text(encoding="utf-8"), "usb")
+            self.assertFalse(item.exists())
+            # Shared .Trash/$uid requires sticky world-writable .Trash.
+            shared = usb / ".Trash"
+            shared.mkdir()
+            os.chmod(shared, 0o1777)
+            sub = shared / str(uid)
+            sub.mkdir()
+            os.chmod(sub, 0o700)
+            (sub / "files").mkdir()
+            (sub / "info").mkdir()
+            subitem = sub / "files" / "s.txt"
+            subitem.write_text("shared", encoding="utf-8")
+            self._write_info(sub / "info", subitem.name, "shared/s.txt")
+            subdest = usb / "shared" / "s.txt"
+            self.assertTrue(ui.perform("restore", str(subitem)))
+            self.assertEqual(subdest.read_text(encoding="utf-8"), "shared")
+            # An absolute path outside the mount point is refused.
+            outside = files / "fuera.txt"
+            outside.write_text("x", encoding="utf-8")
+            self._write_info(info, outside.name, "/etc/fuera-vein")
+            with self.assertRaises(ValueError):
+                ui._restore_one(str(outside))
+            self.assertTrue(outside.exists())
+
+    def test_trash_root_and_files_symlinks_rejected(self):
+        ui.Gtk = MagicMock()
+        fake = root / "real-trash"
+        (fake / "files").mkdir(parents=True)
+        (fake / "info").mkdir()
+        files, info = self._trash_case("symlinkroot")
+        # Replace authorized Trash files with a symlink to another dir.
+        shutil.rmtree(files)
+        (files.parent / "info").mkdir(exist_ok=True)
+        files.symlink_to(fake / "files", target_is_directory=True)
+        (fake / "files" / "x.txt").write_text("x", encoding="utf-8")
+        self._write_info(fake / "info", "x.txt", root / "x.txt")
+        with self.assertRaises(ValueError):
+            ui._restore_one(str(files / "x.txt"))
+
+    def _zip(self, name, entries, mode=0o644):
+        path = root / name
+        with zipfile.ZipFile(path, "w") as zf:
+            for item in entries:
+                if len(item) == 3:
+                    arc, data, attr = item
+                    info = zipfile.ZipInfo(arc)
+                    info.external_attr = attr
+                    zf.writestr(info, data)
+                else:
+                    zf.writestr(item[0], item[1])
+        return path
+
+    def test_extract_zip_safe_and_rejects_traversal_symlink_duplicate(self):
+        with patch.object(ui, "confirm", return_value=True), patch.object(ui, "notify"):
+            good = self._zip("good.zip", [("a.txt", "hola"), ("sub/b.txt", "mundo")])
+            self.assertTrue(ui.extract_archive(str(good)))
+            out = root / "good"
+            self.assertEqual((out / "a.txt").read_text(), "hola")
+            self.assertEqual((out / "sub" / "b.txt").read_text(), "mundo")
+            bad = self._zip("traversal.zip", [("../fuera.txt", "mal")])
+            with self.assertRaises(ValueError):
+                ui.extract_archive(str(bad))
+            self.assertFalse((root / "fuera.txt").exists())
+            self.assertFalse((root / "traversal").exists())
+            link = self._zip("link.zip", [("enlace", "/etc/passwd", (stat.S_IFLNK | 0o777) << 16)])
+            with self.assertRaises(ValueError):
+                ui.extract_archive(str(link))
+            self.assertFalse((root / "link").exists())
+            dup = root / "dup.zip"
+            with zipfile.ZipFile(dup, "w") as zf:
+                zf.writestr("same.txt", "uno")
+                zf.writestr("same.txt", "dos")
+            with self.assertRaises(ValueError):
+                ui.extract_archive(str(dup))
+            self.assertFalse((root / "dup").exists())
+            # Resource limit is enforced before writing.
+            bomb = self._zip("bomb.zip", [("big.txt", "x" * 100)])
+            old = ui.MAX_ARCHIVE_BYTES
+            try:
+                ui.MAX_ARCHIVE_BYTES = 10
+                with self.assertRaises(ValueError):
+                    ui.extract_archive(str(bomb))
+            finally:
+                ui.MAX_ARCHIVE_BYTES = old
+            self.assertFalse((root / "bomb").exists())
+
+    def test_extract_tar_safe_and_rejects_links_traversal(self):
+        def make_tar(name, members):
+            path = root / name
+            with tarfile.open(path, "w") as tf:
+                for member, data in members:
+                    tf.addfile(member, io.BytesIO(data) if data is not None else None)
+            return path
+        with patch.object(ui, "confirm", return_value=True), patch.object(ui, "notify"):
+            reg = tarfile.TarInfo("hola.txt"); reg.size = 4; reg.mode = 0o644
+            good = make_tar("tar_ok.tar", [(reg, b"hola")])
+            self.assertTrue(ui.extract_archive(str(good)))
+            self.assertEqual((root / "tar_ok" / "hola.txt").read_text(), "hola")
+            # Existing good directory from zip test may collide; use unique name.
+            link = tarfile.TarInfo("malo"); link.type = tarfile.SYMTYPE; link.linkname = "/etc/passwd"
+            badlink = make_tar("badlink.tar", [(link, None)])
+            with self.assertRaises(ValueError):
+                ui.extract_archive(str(badlink))
+            trav = tarfile.TarInfo("../fuera2.txt"); trav.size = 3; trav.mode = 0o644
+            badtrav = make_tar("badtrav.tar", [(trav, b"mal")])
+            with self.assertRaises(ValueError):
+                ui.extract_archive(str(badtrav))
+            self.assertFalse((root / "fuera2.txt").exists())
+            # Encrypted/links in 7z listing validation.
+            entries = ui._parse_7z_listing("----------\nPath = ../fuera\nSize = 1\n")
+            with self.assertRaises(ValueError):
+                ui._validate_7z_entries(entries, 1)
+
+    def test_inspect_appimage_never_executes_or_chmods(self):
+        fake = root / "fake.AppImage"
+        fake.write_bytes(b"\x7fELF\x02\x01\x01\x00AI\x02" + b"\x00" * 64)
+        old_mode = fake.stat().st_mode
+        entries = [{"path": "AppRun", "size": 10, "packed": 5, "attr": "-rwxr-xr-x", "link": "", "encrypted": False}]
+        with patch.object(ui, "_list_7z_fd", return_value=entries), \
+             patch.object(ui, "notify") as note, \
+             patch.object(ui.subprocess, "Popen", side_effect=AssertionError("executed")):
+            self.assertTrue(ui.inspect_appimage(str(fake)))
+            self.assertTrue(note.called)
+        self.assertEqual(stat.S_IMODE(fake.stat().st_mode), stat.S_IMODE(old_mode))
+        self.assertEqual(stat.S_IMODE(fake.stat().st_mode), 0o644)
+        bad = root / "not.AppImage"
+        bad.write_bytes(b"not an elf")
+        with self.assertRaises(ValueError):
+            ui.inspect_appimage(str(bad))
+
+    def test_mount_iso_cleans_loop_on_mount_failure(self):
+        class Done:
+            def __init__(self, rc, out):
+                self.returncode, self.stdout, self.stderr = rc, out, ""
+        calls = []
+        answers = [Done(0, "Set up /dev/loop7\n"), Done(1, "mount failed\n"), Done(0, "")]
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            return answers[len(calls) - 1]
+        iso = root / "prueba.iso"
+        iso.write_bytes(b"iso")
+        with patch.object(ui.subprocess, "run", side_effect=fake):
+            with self.assertRaises(ValueError):
+                ui.mount_iso(str(iso))
+        self.assertEqual(calls[1], ["udisksctl", "mount", "-b", "/dev/loop7", "--no-user-interaction"])
+        self.assertEqual(calls[2], ["udisksctl", "loop-delete", "-b", "/dev/loop7", "--no-user-interaction"])
+
+    def test_usb_mount_handles_timeout(self):
+        old_targets = ui.removable_targets
+        class Boom:
+            def run(self, *a, **kw):
+                raise __import__("subprocess").TimeoutExpired("udisksctl", 20)
+        ui.removable_targets = lambda: [("/dev/sda1", "vfat", "USB")]
+        old_run = ui.subprocess.run
+        ui.subprocess.run = lambda *a, **kw: (_ for _ in ()).throw(__import__("subprocess").TimeoutExpired("udisksctl", 20))
+        try:
+            res = ui.usb_mount()
+        finally:
+            ui.removable_targets, ui.subprocess.run = old_targets, old_run
+        self.assertEqual(res["mounted"], [])
+        self.assertEqual(len(res["errors"]), 1)
 
     def test_network_config_env_and_mounted_shortcuts(self):
         old_cfg, old_hosts, old_runtime = os.environ.get("XDG_CONFIG_HOME"), os.environ.get("VEIN_NET_HOSTS"), os.environ.get("XDG_RUNTIME_DIR")
